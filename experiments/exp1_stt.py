@@ -9,11 +9,12 @@
   - Số câu ảo giác bị lọc (`dropped`) và số cuộc họp Whisper chép lại gợi ý (`prompt_echo` → MeetFlow
     tự chạy lại KHÔNG gợi ý, nên dòng "có gợi ý" của cuộc đó thực chất là kết quả không gợi ý)
 
-LƯU Ý khi đọc ablation `initial_prompt`: MeetFlow chạy faster-whisper với
-`condition_on_previous_text=False`, nên gợi ý tên chỉ tác động lên CỬA SỔ 30 GIÂY ĐẦU TIÊN của file
-(faster-whisper 1.2.1, `transcribe.py`: `prompt_reset_since` được đặt lại sau cửa sổ đầu). Với cuộc
-họp 3–15 phút, tác động đo được bị pha loãng một cách cấu trúc. Backend `hf:` (transformers) lại đưa
-`prompt_ids` vào MỌI đoạn 30 giây → cách áp dụng gợi ý KHÁC nhau giữa 2 backend.
+LƯU Ý khi đọc ablation gợi ý tên (`--ablate-prompt`): MeetFlow chạy faster-whisper với
+`condition_on_previous_text=False`. Trước đây `initial_prompt` chỉ tác động lên cửa sổ 30 giây đầu tiên
+của file; khi `FasterWhisperProvider.transcribe()` hỗ trợ thêm `hotwords`, danh sách tên thành viên + biệt
+danh hợp lệ được truyền qua `hotwords` (áp dụng cho MỌI cửa sổ 30 giây xuyên suốt cuộc họp) kết hợp câu
+định hướng tiếng Việt trung tính ở `initial_prompt`. Nếu provider không nhận `hotwords` (VD: backend `hf:`
+hoặc provider cũ), script tự động truyền gợi ý qua `initial_prompt` mà không gây lỗi chữ ký hàm.
 Backend `hf:` cũng KHÔNG có VAD + lọc ảo giác + tách câu như MeetFlow → để so sánh công bằng, ưu tiên
 chạy PhoWhisper bản CTranslate2 qua `fw:<repo_ct2>` (cùng pipeline).
 
@@ -21,7 +22,7 @@ Tự động lưu bản ghi STT sinh ra vào `experiments/results/stt_transcript
 để dùng trực tiếp làm đầu vào cho Thí nghiệm 3 (End-to-End).
 
 Hỗ trợ 2 backend mô hình (truyền trong `--models`):
-  - `small`, `medium`, `large-v3-turbo` hoặc `fw:<repo_hoặc_thư_mục_ct2>`:
+  - `small`, `medium`, `large-v3-turbo`, `large-v3` hoặc `fw:<repo_hoặc_thư_mục_ct2>`:
       Chạy bằng `faster-whisper` (CTranslate2, int8_float16 trên GPU).
       VD: `fw:kiendt/PhoWhisper-large-ct2` hoặc thư mục PhoWhisper đã chuyển sang CTranslate2.
   - `hf:vinai/PhoWhisper-small`, `hf:vinai/PhoWhisper-medium`:
@@ -33,15 +34,17 @@ Mỗi mô hình chạy trong try/except riêng; báo cáo được ghi lại SAU
 (thiếu thư viện, hết VRAM) không làm mất kết quả các mô hình đã chạy xong.
 
 Ví dụ chạy (PowerShell, 1 dòng):
-  backend\\.venv\\Scripts\\python experiments\\exp1_stt.py --data experiments/data --models small medium large-v3-turbo --ablate-prompt
-  backend\\.venv\\Scripts\\python experiments\\exp1_stt.py --data experiments/data --models large-v3-turbo hf:vinai/PhoWhisper-small hf:vinai/PhoWhisper-medium
+  backend\\.venv\\Scripts\\python experiments\\exp1_stt.py --data experiments/data --models small medium large-v3-turbo large-v3 --ablate-prompt
+  backend\\.venv\\Scripts\\python experiments\\exp1_stt.py --data experiments/data --models large-v3 large-v3-turbo hf:vinai/PhoWhisper-small hf:vinai/PhoWhisper-medium
 """
 
 from __future__ import annotations
 
 import argparse
 import gc
+import inspect
 from pathlib import Path
+import re
 import sys
 import time
 from typing import Any
@@ -52,6 +55,7 @@ from common import (  # noqa: E402
     DEFAULT_DATA_DIR,
     DEFAULT_RESULTS_DIR,
     MeetingCase,
+    MemberInfo,
     VRAMMonitor,
     build_stt_prompt,
     compute_wer_metrics,
@@ -67,6 +71,59 @@ from common import (  # noqa: E402
     write_json,
     write_markdown,
 )
+from app.ai.postprocess.name_matching import display_name  # noqa: E402
+
+DEFAULT_STT_INITIAL_PROMPT = "Bản ghi cuộc trò chuyện, trao đổi nhóm bằng tiếng Việt, đầy đủ dấu câu."
+_VI_ASCII_SYLLABLE_RE = re.compile(
+    r"^(?:ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdghklmnpqrstvx])?[aeiouy]{1,3}(?:ch|ng|nh|[cmnpt])?$",
+    re.IGNORECASE,
+)
+
+
+def _supports_kwarg(fn: Any, kwarg: str) -> bool:
+    """Kiểm tra hàm `transcribe` của provider có nhận tham số `kwarg` (vd: `hotwords`) không."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.name == kwarg or p.kind == inspect.Parameter.VAR_KEYWORD
+        for p in sig.parameters.values()
+    )
+
+
+def _is_valid_vi_name(phrase: str) -> bool:
+    """Giữ họ tên / biệt danh tiếng Việt hợp lệ, loại handle tiếng Anh gây nhiễu (vd: 'clouds migen', 'manhpo')."""
+    cleaned = display_name(phrase).strip()
+    words = cleaned.split()
+    if not words or len(words) > 5:
+        return False
+    if not all(w.isalpha() for w in words):
+        return False
+    if any(ord(ch) > 127 for w in words for ch in w):
+        return True
+    return all(len(w) <= 7 and bool(_VI_ASCII_SYLLABLE_RE.match(w)) for w in words)
+
+
+def build_stt_hotwords(members: list[MemberInfo], max_chars: int = 80) -> str | None:
+    """Tạo chuỗi `hotwords` từ danh sách thành viên + biệt danh (đồng bộ với pipeline production)."""
+    if not members:
+        return None
+    seen: set[str] = set()
+    items: list[str] = []
+    for m in members:
+        for raw in (m.full_name, *m.nicknames):
+            cleaned = display_name(raw).strip()
+            if not cleaned or not _is_valid_vi_name(cleaned):
+                continue
+            key = cleaned.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            tentative = ", ".join([*items, cleaned])
+            if len(tentative) <= max_chars:
+                items.append(cleaned)
+    return ", ".join(items) if items else None
 
 
 def parse_model_spec(spec: str) -> tuple[str, str]:
@@ -128,6 +185,7 @@ class _HFWhisperRunner:
         )
         self.dropped: list[str] = []
         self.prompt_echo = False
+        self.supports_hotwords = False
         self.pipeline_note = "transformers pipeline (không VAD, không lọc ảo giác, prompt_ids cho mọi đoạn 30s)"
 
     def warmup(self) -> None:
@@ -139,15 +197,27 @@ class _HFWhisperRunner:
         except Exception:  # noqa: BLE001
             pass
 
-    def transcribe(self, audio_path: str, language: str = "vi", initial_prompt: str | None = None) -> dict[str, Any]:
+    def transcribe(
+        self,
+        audio_path: str,
+        language: str = "vi",
+        initial_prompt: str | None = None,
+        hotwords: str | None = None,
+    ) -> dict[str, Any]:
         from faster_whisper.audio import decode_audio
 
         t0 = time.perf_counter()
         audio = decode_audio(audio_path, sampling_rate=16000)
         duration = round(len(audio) / 16000.0, 2)
         gen_kwargs: dict[str, Any] = {"language": language, "task": "transcribe"}
-        if initial_prompt:
-            prompt_ids = self.processor.get_prompt_ids(initial_prompt, return_tensors="pt")
+        effective_prompt = initial_prompt
+        if hotwords:
+            if not effective_prompt:
+                effective_prompt = hotwords
+            elif hotwords not in effective_prompt:
+                effective_prompt = f"{effective_prompt} {hotwords}"
+        if effective_prompt:
+            prompt_ids = self.processor.get_prompt_ids(effective_prompt, return_tensors="pt")
             if self._torch.cuda.is_available() and next(self.model.parameters()).is_cuda:
                 prompt_ids = prompt_ids.to("cuda")
             gen_kwargs["prompt_ids"] = prompt_ids
@@ -191,7 +261,12 @@ class _FasterWhisperRunner:
         )
         self.name = self.provider.name
         self.device = device
-        self.pipeline_note = "MeetFlow FasterWhisperProvider (VAD + lọc ảo giác + tách câu)"
+        self.supports_hotwords = _supports_kwarg(self.provider.transcribe, "hotwords")
+        self.pipeline_note = (
+            "MeetFlow FasterWhisperProvider (VAD + hotwords + lọc ảo giác + tách câu)"
+            if self.supports_hotwords
+            else "MeetFlow FasterWhisperProvider (VAD + lọc ảo giác + tách câu)"
+        )
 
     def warmup(self) -> None:
         """Làm nóng CUDA/cuDNN trên 0,5 giây im lặng để lần đo đầu tiên không bị chậm giả tạo."""
@@ -202,8 +277,17 @@ class _FasterWhisperRunner:
         except Exception:  # noqa: BLE001
             pass
 
-    def transcribe(self, audio_path: str, language: str = "vi", initial_prompt: str | None = None) -> dict[str, Any]:
-        res = self.provider.transcribe(audio_path, language=language, initial_prompt=initial_prompt)
+    def transcribe(
+        self,
+        audio_path: str,
+        language: str = "vi",
+        initial_prompt: str | None = None,
+        hotwords: str | None = None,
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {"language": language, "initial_prompt": initial_prompt}
+        if _supports_kwarg(self.provider.transcribe, "hotwords") and hotwords is not None:
+            kwargs["hotwords"] = hotwords
+        res = self.provider.transcribe(audio_path, **kwargs)
         return {
             "text": res.text,
             "segments": [{"start": s.start, "end": s.end, "text": s.text} for s in res.segments],
@@ -214,8 +298,22 @@ class _FasterWhisperRunner:
         }
 
     def close(self) -> None:
+        ct2_model = getattr(getattr(self.provider, "model", None), "model", None)
+        unload_fn = getattr(ct2_model, "unload_model", None)
+        if callable(unload_fn) and getattr(ct2_model, "model_is_loaded", False):
+            try:
+                unload_fn()
+            except Exception:  # noqa: BLE001
+                pass
         del self.provider
         gc.collect()
+        try:
+            import torch  # type: ignore[import-not-found]
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def aggregate_stt_runs(model_label: str, use_prompt: bool, rows: list[dict[str, Any]], vram: dict[str, int | None]) -> dict[str, Any]:
@@ -296,12 +394,18 @@ def evaluate_model_config(
                 save_dir.mkdir(parents=True, exist_ok=True)
                 rows: list[dict[str, Any]] = []
 
-                print(f"\n  -- Cấu hình: {runner.name} | initial_prompt={'CÓ' if use_prompt else 'KHÔNG'} --")
+                print(f"\n  -- Cấu hình: {runner.name} | gợi ý tên={'CÓ' if use_prompt else 'KHÔNG'} --")
                 for c in cases:
                     assert c.audio_path is not None and c.reference_path is not None
                     ref_text = read_text(c.reference_path)
-                    prompt = build_stt_prompt(c.members) if use_prompt else None
-                    out = runner.transcribe(str(c.audio_path), language="vi", initial_prompt=prompt)
+                    if not use_prompt:
+                        prompt, hotwords = None, None
+                    elif getattr(runner, "supports_hotwords", False):
+                        hotwords = build_stt_hotwords(c.members)
+                        prompt = DEFAULT_STT_INITIAL_PROMPT if (hotwords or c.members) else None
+                    else:
+                        prompt, hotwords = build_stt_prompt(c.members), None
+                    out = runner.transcribe(str(c.audio_path), language="vi", initial_prompt=prompt, hotwords=hotwords)
                     wer = compute_wer_metrics(ref_text, out["text"], members=c.members)
 
                     # Lưu bản ghi để dùng trực tiếp cho TN3 (End-to-End) và phân tích lỗi
@@ -409,8 +513,9 @@ def export_exp1_reports(summaries: list[dict[str, Any]], out_dir: Path, failed: 
         per_meeting_sections.append((f"Chi tiết: `{r['model']}` ({tag})", markdown_table(sub_h, sub_r)))
 
     notes = (
-        "- `initial_prompt` chỉ tác động lên cửa sổ 30 giây đầu với faster-whisper (`condition_on_previous_text=False`) "
-        "→ tác động lên WER toàn cuộc họp bị pha loãng; backend `hf:` áp dụng gợi ý cho mọi đoạn 30 giây.\n"
+        "- Với faster-whisper (`condition_on_previous_text=False`), khi `FasterWhisperProvider.transcribe()` hỗ trợ `hotwords`, "
+        "tên thành viên/biệt danh tiếng Việt hợp lệ được đưa vào `hotwords` cho mọi cửa sổ 30 giây kèm `initial_prompt` định hướng văn phong; "
+        "với backend `hf:` hoặc provider không có `hotwords`, gợi ý được truyền qua `initial_prompt`.\n"
         "- \"Chép lại gợi ý\": số cuộc họp Whisper chép nguyên gợi ý vào bản ghi → MeetFlow tự chạy lại KHÔNG gợi ý, "
         "nên dòng \"có gợi ý\" của cuộc đó thực chất là kết quả không gợi ý.\n"
         "- VRAM = mức tăng so với nền lúc bắt đầu nạp mô hình (`nvidia-smi` đo toàn GPU); 1 lần đo chung cho cả 2 chế độ gợi ý.\n"
@@ -431,11 +536,11 @@ def main() -> None:
     ap.add_argument(
         "--models",
         nargs="+",
-        default=["small", "medium", "large-v3-turbo"],
-        help="Danh sách mô hình STT (VD: small medium large-v3-turbo hf:vinai/PhoWhisper-small)",
+        default=["small", "medium", "large-v3-turbo", "large-v3"],
+        help="Danh sách mô hình STT (VD: small medium large-v3-turbo large-v3 hf:vinai/PhoWhisper-small)",
     )
-    ap.add_argument("--ablate-prompt", action="store_true", help="Chạy cả CÓ và KHÔNG có `initial_prompt` (tên thành viên)")
-    ap.add_argument("--no-prompt", action="store_true", help="Chỉ chạy KHÔNG có `initial_prompt`")
+    ap.add_argument("--ablate-prompt", action="store_true", help="Chạy cả CÓ và KHÔNG có gợi ý tên (`initial_prompt` / `hotwords`)")
+    ap.add_argument("--no-prompt", action="store_true", help="Chỉ chạy KHÔNG có gợi ý tên (`initial_prompt` / `hotwords`)")
     ap.add_argument("--device", default=s.WHISPER_DEVICE, choices=["cuda", "cpu", "auto"])
     ap.add_argument("--compute-type", default=s.WHISPER_COMPUTE_TYPE)
     ap.add_argument("--out-dir", default=str(DEFAULT_RESULTS_DIR), help="Thư mục lưu báo cáo và bản ghi STT")

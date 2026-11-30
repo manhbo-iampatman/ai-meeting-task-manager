@@ -204,7 +204,7 @@ Công cụ: thư viện `jiwer`.
 - **Kiến thức cần nắm:** kiến trúc client–server, REST API, Docker là gì, vì sao chọn FastAPI
 
 ### Giai đoạn 1 – Phân tích thiết kế (Tuần 2: 23/11 – 29/11)
-- [ ] Khảo sát sản phẩm tương tự: Trello, Jira, Notion AI, Otter.ai, Fireflies.ai
+- [x] Khảo sát sản phẩm tương tự: Trello, Jira, Notion AI, Otter.ai, Fireflies.ai — xong 18/11/2026, xem `KHAO_SAT_SAN_PHAM_TUONG_TU.md`
 - [ ] Vẽ use case, sơ đồ hoạt động của pipeline AI, ERD, sơ đồ tuần tự "upload → task"
 - [ ] Wireframe các màn hình chính
 - **Kiến thức cần nắm:** UML, chuẩn hóa CSDL, vì sao thiết kế human-in-the-loop
@@ -242,7 +242,7 @@ Công cụ: thư viện `jiwer`.
 - [x] Ghép bản ghi có tên người nói, lọc tiếng vọng, đưa vào pipeline GĐ4
 - [x] Dùng tên người nói để giao việc "để em làm" cho đúng người
 - [x] Thử với hai thiết bị thật trong cùng Wi-Fi (laptop + điện thoại, 20/11/2026): vào phòng, camera, giao diện điện thoại, laptop chia sẻ màn hình → điện thoại xem được (điện thoại tự chia sẻ thì không được — giới hạn của trình duyệt), ghi âm từng người, bản ghi đúng tên người nói — dùng file giọng thay mic
-- [x] Giao diện phòng kiểu Google Meet (giơ tay, ghim) + cuộc họp chạy tiếp khi chuyển trang (ô thu nhỏ, Quay lại = thu nhỏ, giữ màn hình sáng) — 20/11/2026, đã thử trong trình duyệt (máy tính + khung điện thoại); còn thử trên điện thoại thật
+- [x] Giao diện phòng kiểu Google Meet (giơ tay, ghim) + cuộc họp chạy tiếp khi chuyển trang (ô thu nhỏ, Quay lại = thu nhỏ, giữ màn hình sáng) — 20/11/2026, đã thử trong trình duyệt (máy tính + khung điện thoại) và trên điện thoại thật (22/11/2026)
 - [ ] Còn lại: mic thật (giọng người), tiếng vọng thật (loa ngoài), rớt mạng giữa buổi — xem mục 10 của `GIAI_THICH_GIAI_DOAN_6.md`
 - **Kiến thức cần nắm:** WebRTC (SFU, ICE/STUN/TURN), vì sao trình duyệt bắt buộc HTTPS mới cho dùng cam / mic, JWT cấp quyền vào phòng, vì sao ghi riêng từng người thay cho tách người nói bằng AI (diarization)
 

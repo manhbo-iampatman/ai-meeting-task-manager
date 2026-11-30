@@ -385,7 +385,7 @@ Sau khi thử trên laptop + điện thoại: bản đầu dùng nguyên khung c
 - Kéo ô (giả lập sự kiện con trỏ): ô dịch đúng quãng kéo; chạm không kéo → phóng to.
 - Wake Lock được xin đúng lúc vào phòng (khung thử của công cụ lập trình từ chối → code bỏ qua êm). Không có lỗi mới trong console; `tsc` + build đạt, LiveKit vẫn nằm ở gói tải riêng.
 
-**Chưa thử trên thiết bị thật:** vuốt Quay lại trên điện thoại, kéo ô bằng ngón tay, màn hình có thật sự không tự tắt khi họp lâu, mất mạng lúc đang thu nhỏ.
+**Đã thử trên điện thoại thật (22/11/2026):** vuốt Quay lại → cuộc họp thu nhỏ thành ô nổi, kéo ô bằng ngón tay mượt, màn hình giữ sáng không tự tắt. **Còn chưa thử:** mất mạng lúc đang thu nhỏ.
 
 ---
 

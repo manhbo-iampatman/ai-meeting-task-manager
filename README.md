@@ -2,6 +2,7 @@
 
 **Đề tài KLTN:** Nghiên cứu và xây dựng hệ thống quản lý công việc nhóm tích hợp AI tự động tóm tắt cuộc họp và tạo đầu việc.
 
+- **Tiến độ hiện tại (đọc đầu tiên):** [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)
 - Kế hoạch chi tiết: [docs/KE_HOACH_PHUONG_AN_B.md](docs/KE_HOACH_PHUONG_AN_B.md)
 - Khảo sát sản phẩm tương tự (Chương 1): [docs/KHAO_SAT_SAN_PHAM_TUONG_TU.md](docs/KHAO_SAT_SAN_PHAM_TUONG_TU.md)
 - Giải thích kiến thức Giai đoạn 0: [docs/GIAI_THICH_GIAI_DOAN_0.md](docs/GIAI_THICH_GIAI_DOAN_0.md)
