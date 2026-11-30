@@ -9,6 +9,8 @@ export type User = {
 
 export type TokenResponse = { access_token: string; token_type: string; user: User }
 
+export type AuthConfig = { google_client_id: string | null }
+
 export type Priority = 'low' | 'medium' | 'high'
 
 export type Member = {
@@ -28,6 +30,12 @@ export type WorkspaceSummary = {
   board_count: number
 }
 
+export type PendingInvite = {
+  id: number
+  user: User
+  created_at: string
+}
+
 export type WorkspaceDetail = {
   id: number
   name: string
@@ -35,6 +43,7 @@ export type WorkspaceDetail = {
   invite_code: string
   my_role: 'owner' | 'member'
   members: Member[]
+  pending_invites: PendingInvite[]
   boards: BoardBrief[]
 }
 
@@ -106,7 +115,15 @@ export type MyTask = Task & {
 
 export type Notification = {
   id: number
-  type: 'task_assigned' | 'task_due_soon' | 'task_overdue' | 'name_claimed' | 'name_claimed_member' | 'name_claim_undone'
+  type:
+    | 'workspace_invite'
+    | 'invite_accepted'
+    | 'task_assigned'
+    | 'task_due_soon'
+    | 'task_overdue'
+    | 'name_claimed'
+    | 'name_claimed_member'
+    | 'name_claim_undone'
   payload: {
     task_id?: number
     task_title?: string
@@ -115,6 +132,10 @@ export type Notification = {
     workspace_id: number
     actor_name?: string
     due_date?: string | null
+    // Mời vào nhóm bằng email
+    inviter_id?: number
+    inviter_name?: string
+    status?: 'pending' | 'accepted' | 'declined' | 'expired'
     // F21: tự nhận tên
     claim_id?: number
     workspace_name?: string
@@ -301,7 +322,13 @@ export type Room = {
   can_control: boolean
 }
 
-export type RoomJoin = { room: Room; token: string; joined_workspace: boolean }
+export type RoomJoin = {
+  room: Room
+  token: string
+  /** Địa chỉ LiveKit Cloud (`wss://...`); `null` = đi qua cùng địa chỉ web như trong mạng LAN */
+  livekit_url?: string | null
+  joined_workspace: boolean
+}
 
 export type MeetingTrack = {
   id: number

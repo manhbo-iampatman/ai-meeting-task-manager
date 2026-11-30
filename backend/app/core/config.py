@@ -22,12 +22,14 @@ class Settings(BaseSettings):
 
     JWT_SECRET: str = "change-me"
     CORS_ORIGINS: str = "http://localhost:5173"
+    # Đăng nhập bằng Google (OAuth 2.0 Web Client ID). Để trống = ẩn nút Google trên giao diện.
+    GOOGLE_CLIENT_ID: str = ""
 
     UPLOAD_DIR: str = "uploads"
 
     # --- AI ---
     STT_PROVIDER: Literal["local", "groq"] = "local"
-    WHISPER_MODEL: str = "large-v3-turbo"
+    WHISPER_MODEL: str = "large-v3"
     WHISPER_DEVICE: Literal["cuda", "cpu", "auto"] = "cuda"
     WHISPER_COMPUTE_TYPE: str = "int8_float16"
     WHISPER_MODEL_DIR: str = "models_cache"

@@ -40,13 +40,19 @@ export default function CallHost() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [])
 
-  // Họp xong, rời khỏi trang phòng → quên "đã kết thúc" để lần sau mở link là màn hình chờ như mới
+  // Họp xong, rời khỏi trang phòng → quên "đã kết thúc" để lần sau mở link là màn hình chờ như mới.
+  // Rời phòng từ ô thu nhỏ (ở trang khác) rồi mở lại `/room/<mã>` khi không còn ghi âm chờ gửi → xóa trạng thái `left`
+  // cũ để vào thẳng màn hình chờ thay vì bị kẹt ở màn hình "Bạn đã rời phòng".
   const prevPath = useRef(pathname)
   useEffect(() => {
     const was = prevPath.current
     prevPath.current = pathname
     const e = useCall.getState().ended
-    if (e && pathname !== was && was === `/room/${e.code}`) useCall.getState().clearEnded()
+    if (!e || pathname === was) return
+    const roomPath = `/room/${e.code}`
+    if (was === roomPath || (pathname === roomPath && e.reason === 'left' && !hasUnsentAudio())) {
+      useCall.getState().clearEnded()
+    }
   }, [pathname])
 
   if (!token) return null

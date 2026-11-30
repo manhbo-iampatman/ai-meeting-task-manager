@@ -214,17 +214,27 @@ def find_evidence(quote: str, segments: list[dict[str, Any]]) -> tuple[int | Non
 # ---------- Bản ghi có tên người nói (Online Meeting, Giai đoạn 6) ----------
 
 
-def speaker_labels(segments: list[dict[str, Any]]) -> dict[str, int]:
+def speaker_labels(segments: list[dict[str, Any]]) -> dict[str, int | None]:
     """Nhãn người nói xuất hiện trong bản ghi → id tài khoản: {"nguyễn văn nam": 3, ...}.
 
     Chỉ cuộc họp Online Meeting mới có: mỗi người ghi bằng mic của mình nên hệ thống biết
     chắc câu nào của ai. Bản ghi từ file ghi âm thường → dict rỗng.
+    Nếu 2 `speaker_id` khác nhau dùng cùng một nhãn tên chuẩn hóa, đánh dấu giá trị là `None`
+    (mơ hồ) thay vì ghi đè sang người nói sau, để `_postprocess` rơi về `said_by` hoặc `match_name`.
     """
-    out: dict[str, int] = {}
+    out: dict[str, int | None] = {}
     for s in segments:
         label, uid = s.get("speaker"), s.get("speaker_id")
         if label and uid is not None:
-            out[norm(str(label))] = int(uid)
+            key = norm(str(label))
+            if not key:
+                continue
+            uid_int = int(uid)
+            if key in out:
+                if out[key] != uid_int:
+                    out[key] = None
+            else:
+                out[key] = uid_int
     return out
 
 
@@ -240,7 +250,7 @@ def transcript_lines(segments: list[dict[str, Any]], with_speakers: bool = True)
     return lines
 
 
-def _strip_speaker(quote: str, speakers: dict[str, int]) -> str:
+def _strip_speaker(quote: str, speakers: dict[str, int | None]) -> str:
     """LLM lỡ chép cả "Nguyễn Văn Nam: " vào câu trích dẫn → bỏ phần tên trước khi đi tìm câu gốc."""
     head, sep, rest = quote.partition(":")
     if sep and rest.strip() and norm(head) in speakers:
@@ -256,9 +266,10 @@ def _postprocess(
     segments: list[dict[str, Any]],
     meeting_date: date,
     members: list[MemberInfo],
-    speakers: dict[str, int] | None = None,
+    speakers: dict[str, int | None] | None = None,
 ) -> list[ExtractedItem]:
     speakers = speakers or {}
+    member_ids = {m.user_id for m in members}
     out: list[ExtractedItem] = []
     for it in raw_items:
         if not it.task:
@@ -273,12 +284,16 @@ def _postprocess(
         # Online Meeting: ai là người NÓI câu bằng chứng (biết chắc, vì mỗi người ghi bằng mic của mình).
         # Câu trích dẫn gộp lời của 2 người trở lên → không biết chắc → không dùng nhãn người nói.
         said_by = segments[seg_i].get("speaker_id") if speakers and found and seg_i is not None else None
+        if said_by is not None and member_ids and said_by not in member_ids:
+            said_by = None
         if said_by is not None and len(quote_speakers(evidence, segments, seg_i)) > 1:
             said_by = None
         for name in names:
-            # LLM chép đúng nhãn người nói ở đầu dòng → biết chắc tài khoản, không cần so khớp mờ.
+            # LLM chép đúng nhãn người nói ở đầu dòng → chỉ gán trực tiếp nếu vẫn là thành viên nhóm (#20).
             # Còn lại ghép tên như GĐ4.
             label_id = speakers.get(norm(name)) if name else None
+            if label_id is not None and member_ids and label_id not in member_ids:
+                label_id = None
             m = NameMatch(label_id, "exact", 100) if label_id is not None else match_name(name, members)
             # Người làm chính là người nói câu đó → NGƯỜI NÓI TỰ NHẬN VIỆC ("để em làm", "anh lo phần này").
             # Nhóm có 2 bạn trùng tên (ambiguous) mà một trong hai là người nói → chọn đúng người nói.

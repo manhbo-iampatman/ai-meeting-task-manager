@@ -1,11 +1,18 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import ORMModel, UserBrief
 
 Priority = Literal["low", "medium", "high"]
+
+
+def _strip_required(v: str, message: str) -> str:
+    v = v.strip()
+    if not v:
+        raise ValueError(message)
+    return v
 
 
 # ---------- Bảng & cột ----------
@@ -14,19 +21,41 @@ Priority = Literal["low", "medium", "high"]
 class BoardCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        return _strip_required(v, "Tên bảng không được để trống")
+
 
 class BoardUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        return _strip_required(v, "Tên bảng không được để trống")
 
 
 class ColumnCreate(BaseModel):
     name: str = Field(min_length=1, max_length=50)
     is_done: bool = False
 
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        return _strip_required(v, "Tên cột không được để trống")
+
 
 class ColumnUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=50)
     is_done: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        return _strip_required(v, "Tên cột không được để trống")
 
 
 # ---------- Công việc ----------
@@ -41,6 +70,11 @@ class TaskCreate(BaseModel):
     assignee_name: str | None = Field(default=None, max_length=100)
     due_date: date | None = None
     priority: Priority = "medium"
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, v: str) -> str:
+        return _strip_required(v, "Tiêu đề không được để trống")
 
 
 class TaskUpdate(BaseModel):
@@ -102,6 +136,11 @@ class BoardDetail(BaseModel):
 
 class CommentCreate(BaseModel):
     content: str = Field(min_length=1, max_length=5000)
+
+    @field_validator("content")
+    @classmethod
+    def strip_content(cls, v: str) -> str:
+        return _strip_required(v, "Nội dung bình luận không được để trống")
 
 
 class CommentOut(ORMModel):

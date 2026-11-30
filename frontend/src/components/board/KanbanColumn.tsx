@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Ellipsis, Plus } from 'lucide-react'
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, type SortingStrategy } from '@dnd-kit/sortable'
@@ -40,13 +40,17 @@ function AddTaskForm({ boardId, columnId, tone }: { boardId: number; columnId: n
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
+  const submittingRef = useRef(false)
   const add = useMutation({
-    mutationFn: () => createTask(boardId, { column_id: columnId, title: title.trim() }),
+    mutationFn: (taskTitle: string) => createTask(boardId, { column_id: columnId, title: taskTitle }),
     onSuccess: () => {
       setTitle('')
       qc.invalidateQueries({ queryKey: ['board', boardId] })
     },
     onError: (e) => alert(errorMessage(e)),
+    onSettled: () => {
+      submittingRef.current = false
+    },
   })
 
   if (!open) {
@@ -62,7 +66,11 @@ function AddTaskForm({ boardId, columnId, tone }: { boardId: number; columnId: n
   }
   const submit = (e?: FormEvent) => {
     e?.preventDefault()
-    if (title.trim()) add.mutate()
+    if (add.isPending || submittingRef.current) return
+    const trimmed = title.trim()
+    if (!trimmed) return
+    submittingRef.current = true
+    add.mutate(trimmed)
   }
   return (
     <form onSubmit={submit} className="space-y-2">
@@ -132,6 +140,7 @@ function KanbanColumn({
   const update = useMutation({
     mutationFn: (body: { name?: string; is_done?: boolean }) => updateColumn(column.id, body),
     onSuccess: refresh,
+    onError: (e) => alert(errorMessage(e)),
   })
   const remove = useMutation({ mutationFn: () => deleteColumn(column.id), onSuccess: refresh, onError: (e) => alert(errorMessage(e)) })
 

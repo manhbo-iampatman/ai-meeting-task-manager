@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { finishRoomTrack, uploadTrackChunk } from '../api/endpoints'
+import { useAuth } from '../stores/auth'
 import {
   addChunk,
   deleteChunks,
@@ -29,8 +30,9 @@ export class TrackUploader {
   private nextSeq: number // số thứ tự cho khúc mới ghi
   private pumping = false
   private stopped = false
+  private finished = false
   private resolveDone!: () => void
-  /** Xong khi máy chủ đã nhận hết và đã được báo "gửi xong" (hoặc track không còn tồn tại). */
+  /** Xong khi máy chủ đã nhận hết và đã được báo "gửi xong" (hoặc tạm dừng khi hết phiên / đổi tài khoản). */
   readonly done: Promise<void>
 
   private meta: RoomTrackMeta
@@ -41,7 +43,7 @@ export class TrackUploader {
     this.nextSeq = Math.max(meta.acked, ...restored.map((c) => c.seq + 1))
     this.done = new Promise((resolve) => (this.resolveDone = resolve))
     active.set(meta.trackId, this)
-    void saveTrackMeta(meta)
+    void saveTrackMeta(meta).catch(() => {})
   }
 
   get trackId(): number {
@@ -55,7 +57,7 @@ export class TrackUploader {
 
   /** Thêm một khúc vừa ghi. */
   push(data: Blob): void {
-    if (this.meta.closed || data.size === 0) return
+    if (this.meta.closed || this.finished || data.size === 0) return
     const seq = this.nextSeq++
     this.chunks.set(seq, data)
     void addChunk(trackRecordingId(this.meta.trackId), seq, data).catch(() => {}) // bản dự phòng nếu tab bị đóng
@@ -64,19 +66,43 @@ export class TrackUploader {
 
   /** Đã ngừng ghi: gửi hết phần còn lại rồi báo máy chủ "xong". */
   close(): Promise<void> {
-    if (!this.meta.closed) {
+    if (!this.finished && !this.meta.closed) {
       this.meta.closed = true
-      void saveTrackMeta(this.meta)
+      void saveTrackMeta(this.meta).catch(() => {})
     }
     void this.pump()
     return this.done
   }
 
+  /** Xong hẳn → dừng gửi và XÓA bản ghi tạm khỏi IndexedDB. */
   private finishLocal(): void {
     this.stopped = true
+    this.finished = true
     active.delete(this.meta.trackId)
     void deleteTrackMeta(this.meta.trackId).catch(() => {})
     this.resolveDone()
+  }
+
+  /** Tạm dừng (hết phiên 401, đăng xuất, hoặc khác tài khoản) → dừng gửi nhưng GIỮ NGUYÊN dữ liệu trong IndexedDB. */
+  private suspendLocal(): void {
+    this.stopped = true
+    active.delete(this.meta.trackId)
+    this.resolveDone()
+  }
+
+  /** Phiên đăng nhập hiện tại có được phép gửi track này không. */
+  private canUploadNow(): boolean {
+    const { token, user } = useAuth.getState()
+    if (!token) return false
+    const currentUid = user?.id
+    if (this.meta.userId != null && currentUid != null && currentUid !== this.meta.userId) return false
+    return true
+  }
+
+  /** Chỉ chắc chắn track là của tài khoản đang đăng nhập khi `meta.userId` trùng khớp với `user.id`. */
+  private isConfirmedOwner(): boolean {
+    const { token, user } = useAuth.getState()
+    return Boolean(token) && this.meta.userId != null && user?.id === this.meta.userId
   }
 
   private async pump(): Promise<void> {
@@ -85,14 +111,40 @@ export class TrackUploader {
     let attempt = 0
     try {
       while (!this.stopped) {
+        if (!this.canUploadNow()) {
+          this.suspendLocal()
+          return
+        }
         const seq = this.meta.acked
         const chunk = this.chunks.get(seq)
         try {
           if (chunk) {
             const res = await uploadTrackChunk(this.meta.trackId, seq, chunk)
-            this.ack(res.next_seq)
-          } else if (this.meta.closed && seq >= this.nextSeq) {
-            await finishRoomTrack(this.meta.trackId)
+            await this.ack(res.next_seq)
+          } else if (this.meta.closed) {
+            if (seq >= this.nextSeq) {
+              await finishRoomTrack(this.meta.trackId)
+              this.finishLocal()
+              return
+            }
+            // IndexedDB bị hụt khúc ở giữa (`seq < nextSeq` nhưng không có chunk) → chốt phần máy chủ đã nhận để không kẹt vĩnh viễn
+            try {
+              await finishRoomTrack(this.meta.trackId)
+            } catch (finishErr) {
+              const finishStatus = axios.isAxiosError(finishErr) ? finishErr.response?.status : undefined
+              if (finishStatus === 401) {
+                this.suspendLocal()
+                return
+              }
+              if (finishStatus === 404) {
+                if (this.isConfirmedOwner()) this.finishLocal()
+                else this.suspendLocal()
+                return
+              }
+              if (finishStatus !== 409 && finishStatus !== 410) {
+                throw finishErr
+              }
+            }
             this.finishLocal()
             return
           } else {
@@ -103,15 +155,28 @@ export class TrackUploader {
           const status = axios.isAxiosError(err) ? err.response?.status : undefined
           const expected = axios.isAxiosError(err) ? (err.response?.data?.detail?.expected_seq as number | undefined) : undefined
           if (status === 409 && typeof expected === 'number') {
-            this.ack(expected) // máy chủ đang chờ khúc khác (vd. đã nhận rồi nhưng mình chưa kịp biết)
+            await this.ack(expected) // máy chủ đang chờ khúc khác (vd. đã nhận rồi nhưng mình chưa kịp biết)
             if (!this.chunks.has(expected) && expected < this.nextSeq) {
+              if (this.meta.closed) continue // vòng sau sẽ gọi finishRoomTrack rồi dọn
               this.finishLocal() // khúc máy chủ cần không còn ở đây, không cứu được → dừng, giữ phần máy chủ đã có
               return
             }
             continue
           }
-          if (status === 404 || status === 401 || status === 413) {
-            this.finishLocal() // track đã bị xóa / hết phiên đăng nhập / quá lớn → không gửi được nữa
+          if (status === 401) {
+            // Hết phiên đăng nhập → GIỮ NGUYÊN ghi âm trong IndexedDB để khi đăng nhập lại sẽ tự gửi tiếp
+            this.suspendLocal()
+            return
+          }
+          if (status === 404) {
+            // Chỉ xóa khỏi IndexedDB khi chắc chắn track thuộc về đúng tài khoản hiện tại (track đã bị xóa trên máy chủ).
+            // Bản ghi cũ chưa gắn userId hoặc của tài khoản khác → giữ nguyên trong IndexedDB.
+            if (this.isConfirmedOwner()) this.finishLocal()
+            else this.suspendLocal()
+            return
+          }
+          if (status === 413) {
+            this.finishLocal() // vượt giới hạn kích thước máy chủ → không gửi được nữa
             return
           }
           // Mất mạng hoặc máy chủ lỗi tạm thời → chờ rồi thử lại, KHÔNG bỏ khúc nào
@@ -124,27 +189,48 @@ export class TrackUploader {
     }
   }
 
-  private ack(nextSeq: number): void {
+  private async ack(nextSeq: number): Promise<void> {
     for (const s of [...this.chunks.keys()]) if (s < nextSeq) this.chunks.delete(s)
     this.meta.acked = nextSeq
-    void saveTrackMeta(this.meta)
-    void deleteChunks(trackRecordingId(this.meta.trackId), nextSeq - 1).catch(() => {})
+    try {
+      // Lưu `acked = nextSeq` vào IndexedDB TRƯỚC khi xóa khúc cũ để đóng tab đột ngột không làm hụt khúc
+      await saveTrackMeta({ ...this.meta })
+      await deleteChunks(trackRecordingId(this.meta.trackId), nextSeq - 1)
+    } catch {
+      // Lỗi IndexedDB (vd. chế độ riêng tư) không làm ngắt luồng gửi đang chạy trong bộ nhớ
+    }
   }
 }
 
 /** Các track đang được gửi trong tab này (để không gửi trùng khi "gửi nốt"). */
 const active = new Map<number, TrackUploader>()
 
-/** Còn ghi âm chưa gửi xong không (để cảnh báo khi đóng tab). */
+/** Số `MediaRecorder` đang chạy hoặc chưa xả xong khúc cuối (0–5s) trong tab này. */
+let activeRecorders = 0
+
+/** Đánh dấu `MediaRecorder` đang thu / đã xả xong khúc cuối để cảnh báo rời phòng & đóng tab không bị sót. */
+export function setActiveRecorder(running: boolean): void {
+  activeRecorders = Math.max(0, activeRecorders + (running ? 1 : -1))
+}
+
+/** Có `MediaRecorder` phòng họp đang thu / đang xả khúc cuối hay không. */
+export function isRecordingActive(): boolean {
+  return activeRecorders > 0
+}
+
+/** Còn ghi âm đang thu hoặc chưa gửi xong (kể cả lúc đang chờ `finishRoomTrack`) hay không. */
 export function hasUnsentAudio(): boolean {
-  return [...active.values()].some((u) => u.pending > 0)
+  return active.size > 0 || activeRecorders > 0
 }
 
 /**
- * Gửi nốt ghi âm còn dở từ lần trước (tab bị đóng, rớt mạng lâu). Gọi khi mở web và khi có mạng lại.
- * Máy chủ nhận được sẽ tự bổ sung lời của mình vào bản ghi cuộc họp.
+ * Gửi nốt ghi âm còn dở từ lần trước (tab bị đóng, rớt mạng lâu, đăng nhập lại sau khi hết phiên).
+ * Chỉ xử lý các bản ghi của tài khoản hiện tại; bỏ qua bản ghi thuộc tài khoản khác để không xóa nhầm.
  */
-export async function resumePendingTracks(): Promise<void> {
+export async function resumePendingTracks(currentUserId?: number): Promise<void> {
+  const { token, user } = useAuth.getState()
+  const uid = currentUserId ?? user?.id
+  if (!token || uid == null) return
   let metas: RoomTrackMeta[]
   try {
     metas = await listTrackMetas()
@@ -152,8 +238,12 @@ export async function resumePendingTracks(): Promise<void> {
     return // trình duyệt không cho dùng IndexedDB (chế độ riêng tư…)
   }
   for (const meta of metas) {
+    if (meta.userId != null && meta.userId !== uid) continue
     if (active.has(meta.trackId)) continue
     const restored = await getChunks(trackRecordingId(meta.trackId))
+    const authNow = useAuth.getState()
+    if (!authNow.token || (authNow.user != null && authNow.user.id !== uid)) return
+    if (active.has(meta.trackId)) continue
     void new TrackUploader({ ...meta, closed: true }, restored).close()
   }
 }

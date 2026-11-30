@@ -1,22 +1,16 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { LiveKitRoom } from '@livekit/components-react'
 import '@livekit/components-styles'
 import { ConnectionError, DisconnectReason } from 'livekit-client'
-import { hasUnsentAudio } from '../../lib/roomTrackUploader'
+import { hasUnsentAudio, isRecordingActive } from '../../lib/roomTrackUploader'
 import { useCall, type CallSession } from '../../stores/call'
 import LiveRoom, { type CallMode } from './LiveRoom'
 
 /** Địa chỉ LiveKit = chính địa chỉ đang mở web (Vite chuyển tiếp /rtc sang LiveKit) → chỉ cần MỘT địa chỉ. */
 const LIVEKIT_URL = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`
-
-const LK_OPTIONS = {
-  adaptiveStream: true, // chỉ nhận hình ở độ phân giải vừa với ô đang hiện → nhẹ máy (thu nhỏ thì nhận hình nhỏ)
-  dynacast: true, // không ai xem thì ngừng gửi hình
-  audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-}
 
 /**
  * Giữ màn hình luôn sáng trong lúc họp (Wake Lock). Điện thoại thường tự tắt màn hình sau ~30 giây không
@@ -81,8 +75,8 @@ export default function ActiveCall({ session, mode }: { session: CallSession; mo
       qc.invalidateQueries({ queryKey: ['room', room.workspace_id] })
       const onRoomPage = window.location.pathname === `/room/${code}`
       if (reason === DisconnectReason.CLIENT_INITIATED) {
-        // Tự bấm rời ở màn hình lớn, không còn ghi âm phải gửi → về trang nhóm như trước
-        if (onRoomPage && !hasUnsentAudio()) {
+        // Tự bấm rời ở màn hình lớn, không còn máy ghi đang chạy hoặc ghi âm chờ gửi → về trang nhóm như trước
+        if (onRoomPage && !isRecordingActive() && !hasUnsentAudio()) {
           finish(null)
           navigate(`/workspaces/${room.workspace_id}`)
         } else finish({ code, title: room.title, reason: 'left' })
@@ -103,6 +97,21 @@ export default function ActiveCall({ session, mode }: { session: CallSession; mo
     [code, room.title],
   )
 
+  // Cố định `options` lúc vào phòng (LiveKitRoom tự tạo lại Room nếu `options` đổi JSON giữa buổi);
+  // thao tác gạt nóng "Khử ồn mạnh" trong phòng được áp trực tiếp qua `micTrack.applyConstraints` ở `LiveRoom`.
+  const [initialNoiseSuppression] = useState(() => Boolean(session.noiseSuppression))
+  const lkOptions = useMemo(
+    () => ({
+      adaptiveStream: true, // chỉ nhận hình ở độ phân giải vừa với ô đang hiện → nhẹ máy (thu nhỏ thì nhận hình nhỏ)
+      dynacast: true, // không ai xem thì ngừng gửi hình
+      audioCaptureDefaults: {
+        echoCancellation: true,
+        noiseSuppression: initialNoiseSuppression,
+        autoGainControl: true,
+      },
+    }),
+    [initialNoiseSuppression],
+  )
   const audio = useMemo(
     () => (choices.audioEnabled ? { deviceId: choices.audioDeviceId || undefined } : false),
     [choices.audioEnabled, choices.audioDeviceId],
@@ -121,12 +130,12 @@ export default function ActiveCall({ session, mode }: { session: CallSession; mo
       // Thu nhỏ: khung ngoài "trong suốt" (display: contents, xem index.css), chỉ còn ô nổi bên trong.
       className={mode === 'full' ? 'mf-room dark fixed inset-0 z-[60] flex flex-col overflow-hidden' : 'mf-room mf-room-mini dark'}
       style={mode === 'full' ? { height: '100dvh' } : undefined}
-      serverUrl={LIVEKIT_URL}
+      serverUrl={session.livekitUrl || LIVEKIT_URL}
       token={session.token}
       connect
       audio={audio}
       video={video}
-      options={LK_OPTIONS}
+      options={lkOptions}
       onDisconnected={onDisconnected}
       onError={onError}
     >

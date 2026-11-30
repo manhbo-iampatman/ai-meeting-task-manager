@@ -64,12 +64,31 @@ def _similar(a: str, b: str) -> bool:
     return max(fuzz.ratio(a, b), fuzz.partial_ratio(a, b)) >= ECHO_SIMILARITY
 
 
+def _sort_key(s: Segment) -> tuple[int, float, int, float]:
+    """Khóa sắp xếp an toàn với `start=None` / `end=None` (câu sửa tay không có mốc giờ xếp cuối)."""
+    start, end = s.get("start"), s.get("end")
+    return (
+        1 if start is None else 0,
+        float(start) if start is not None else 0.0,
+        1 if end is None else 0,
+        float(end) if end is not None else 0.0,
+    )
+
+
 def _same_moment(a: Segment, b: Segment) -> bool:
     """Hai câu có xảy ra cùng lúc không (chồng nhau, hoặc lệch nhau không quá 2 giây)."""
-    if abs(a["start"] - b["start"]) <= ECHO_MAX_SHIFT:
+    sa, sb = a.get("start"), b.get("start")
+    if sa is None or sb is None:
+        return False
+    sa_f, sb_f = float(sa), float(sb)
+    if abs(sa_f - sb_f) <= ECHO_MAX_SHIFT:
         return True
-    overlap = min(a["end"], b["end"]) - max(a["start"], b["start"])
-    return overlap >= 0.5 * min(a["end"] - a["start"], b["end"] - b["start"]) > 0
+    ea, eb = a.get("end"), b.get("end")
+    if ea is None or eb is None:
+        return False
+    ea_f, eb_f = float(ea), float(eb)
+    overlap = min(ea_f, eb_f) - max(sa_f, sb_f)
+    return overlap >= 0.5 * min(ea_f - sa_f, eb_f - sb_f) > 0
 
 
 def _track_key(s: Segment) -> TrackKey:
@@ -107,6 +126,8 @@ def _is_echo_of(a: Segment, b: Segment, baselines: dict[TrackKey, float] | None 
        gian (tiếng vọng qua WebRTC + loa luôn đến trễ hơn), rồi RMS thô chênh vừa, cuối cùng là
        độ dài câu.
     """
+    sa, sb = a.get("start"), b.get("start")
+    has_times = sa is not None and sb is not None
     ra, rb = a.get("rms"), b.get("rms")
     if ra is not None and rb is not None:
         base = baselines or {}
@@ -123,13 +144,13 @@ def _is_echo_of(a: Segment, b: Segment, baselines: dict[TrackKey, float] | None 
             # 2. Chỉ track của `a` có mức giọng chuẩn
             if ra / ba > ECHO_SINGLE_REL_CEIL:
                 return False  # a nói ở mức bình thường của chính mic a → a là tiếng thật
-            if a["start"] >= b["start"] - 0.2:
+            if has_times and float(sa) >= float(sb) - 0.2:
                 return True  # a nhỏ bất thường và không đến sớm hơn → a là tiếng vọng
         elif bb and not ba and rb > 0:
             # 2. Chỉ track của `b` có mức giọng chuẩn
             if rb / bb > ECHO_SINGLE_REL_CEIL:
                 return True  # b nói ở mức bình thường → b là tiếng thật, a là vọng
-            if b["start"] >= a["start"] - 0.2:
+            if has_times and float(sb) >= float(sa) - 0.2:
                 return False  # b nhỏ bất thường và không đến sớm hơn → b là tiếng vọng
 
         # 3. Không có mức giọng chuẩn để so: RMS thô chỉ đáng tin khi chênh RẤT rõ (mic hai người
@@ -144,8 +165,8 @@ def _is_echo_of(a: Segment, b: Segment, baselines: dict[TrackKey, float] | None 
                 return True
             if rb * ECHO_RAW_STRONG <= ra:
                 return False
-        if abs(a["start"] - b["start"]) >= ECHO_TIME_EPS:
-            return a["start"] > b["start"]
+        if has_times and abs(float(sa) - float(sb)) >= ECHO_TIME_EPS:
+            return float(sa) > float(sb)
         if ra > 0 and rb > 0:
             if ra * ECHO_RAW_MARGIN <= rb:
                 return True
@@ -153,10 +174,12 @@ def _is_echo_of(a: Segment, b: Segment, baselines: dict[TrackKey, float] | None 
                 return False
 
     # Không có số đo âm lượng (hoặc vẫn hòa): bản ngắn hơn / đến sau là bản vọng
-    la, lb = len(a["text"]), len(b["text"])
+    la, lb = len(str(a.get("text") or "")), len(str(b.get("text") or ""))
     if la != lb:
         return la < lb
-    return a["start"] > b["start"]
+    if has_times:
+        return float(sa) > float(sb)
+    return sa is None and sb is not None
 
 
 def drop_echoes(segments: list[Segment], only_track: int | None = None) -> tuple[list[Segment], list[Segment]]:
@@ -165,17 +188,23 @@ def drop_echoes(segments: list[Segment], only_track: int | None = None) -> tuple
     `only_track`: chỉ xét các cặp có dính tới track này (dùng khi bổ sung ghi âm đến muộn —
     các câu cũ đã được lọc với nhau rồi).
     """
-    segs = sorted(segments, key=lambda s: (s["start"], s["end"]))
-    texts = [norm_no_accent(s["text"]) for s in segs]
+    segs = sorted(segments, key=_sort_key)
+    texts = [norm_no_accent(str(s.get("text") or "")) for s in segs]
 
     # Lượt 1: tìm mọi cặp nghi là tiếng vọng để tính baseline RMS trên phần lời nói riêng
     candidates: list[tuple[int, int]] = []
     paired: set[int] = set()
     for i, a in enumerate(segs):
+        a_start = a.get("start")
+        if a_start is None:
+            break  # các câu không có mốc giờ đã xếp cuối
+        a_end = a.get("end")
+        a_limit = max(float(a_start), float(a_end)) if a_end is not None else float(a_start)
         for j in range(i + 1, len(segs)):
             b = segs[j]
-            if b["start"] > a["end"] + ECHO_MAX_SHIFT:
-                break  # đã sắp theo thời gian → các câu sau còn xa hơn
+            b_start = b.get("start")
+            if b_start is None or float(b_start) > a_limit + ECHO_MAX_SHIFT:
+                break  # đã sắp theo thời gian → các câu sau còn xa hơn (hoặc không có mốc giờ)
             if a.get("speaker_id") == b.get("speaker_id"):
                 continue
             if _same_moment(a, b) and _similar(texts[i], texts[j]):

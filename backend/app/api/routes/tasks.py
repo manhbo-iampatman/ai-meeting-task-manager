@@ -129,14 +129,15 @@ def update_task(task_id: int, data: TaskUpdate, user: CurrentUser, db: DB, backg
     if "priority" in changes and changes["priority"] is None:
         changes.pop("priority")
 
-    # F20: người làm là MỘT trong hai — tài khoản (assignee_id) hoặc tên chữ (assignee_name)
+    # F20: người làm là MỘT trong hai — tài khoản (assignee_id) hoặc tên chữ (assignee_name).
+    # Nếu gửi cả hai cùng lúc, assignee_id (tài khoản) được ưu tiên giống create_task.
     name_before = task.assignee_name
-    if "assignee_name" in changes:
+    if changes.get("assignee_id") is not None:
+        changes["assignee_name"] = None
+    elif "assignee_name" in changes:
         changes["assignee_name"] = _clean_name(changes["assignee_name"])
         if changes["assignee_name"]:
             changes["assignee_id"] = None
-    if changes.get("assignee_id") is not None:
-        changes["assignee_name"] = None
 
     assignee_changed = "assignee_id" in changes and changes["assignee_id"] != task.assignee_id
     if assignee_changed:
@@ -202,7 +203,12 @@ def delete_comment(comment_id: int, user: CurrentUser, db: DB, background: Backg
     c = db.get(TaskComment, comment_id)
     if c is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy bình luận")
-    _, board = get_task_for_member(db, c.task_id, user)
+    try:
+        _, board = get_task_for_member(db, c.task_id, user)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_404_NOT_FOUND:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy bình luận") from None
+        raise
     if c.user_id != user.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Chỉ xóa được bình luận của mình")
     db.delete(c)

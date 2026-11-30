@@ -3,8 +3,8 @@
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
 from sqlalchemy import func, select
 
-from app.api.deps import DB, CurrentUser, get_board_for_member, get_column_for_member, get_membership
-from app.core.realtime import board_room, manager
+from app.api.deps import DB, CurrentUser, get_board_for_member, get_column_for_member, get_membership, require_owner
+from app.core.realtime import board_room, manager, publish_event, workspace_room
 from app.models import Board, BoardColumn, Task, TaskComment, Workspace, WorkspaceMember
 from app.schemas.board import (
     BoardCreate,
@@ -98,9 +98,17 @@ def rename_board(board_id: int, data: BoardUpdate, user: CurrentUser, db: DB, ba
 @router.delete("/boards/{board_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_board(board_id: int, user: CurrentUser, db: DB, background: BackgroundTasks):
     board = get_board_for_member(db, board_id, user)
+    require_owner(get_membership(db, board.workspace_id, user))
+    workspace_id = board.workspace_id
+    had_named = (
+        db.scalar(select(Task.id).where(Task.board_id == board.id, Task.assignee_name.is_not(None)).limit(1))
+        is not None
+    )
     db.delete(board)
     db.commit()
     board_changed(background, board_id, user.id, "board_deleted")
+    if had_named:
+        publish_event(workspace_room(workspace_id), {"type": "names_updated"})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -134,11 +142,29 @@ def update_column(column_id: int, data: ColumnUpdate, user: CurrentUser, db: DB,
 @router.delete("/columns/{column_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_column(column_id: int, user: CurrentUser, db: DB, background: BackgroundTasks):
     col = get_column_for_member(db, column_id, user)
-    n_cols = db.scalar(select(func.count()).where(BoardColumn.board_id == col.board_id))
+    board_ref = db.get(Board, col.board_id)
+    if board_ref is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy cột")
+    require_owner(get_membership(db, board_ref.workspace_id, user))
+    # Khóa dòng bảng cha để hai request xóa 2 cột cuối đồng thời không thể để bảng còn 0 cột
+    board = db.scalar(select(Board).where(Board.id == col.board_id).with_for_update())
+    if board is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy cột")
+    col = db.get(BoardColumn, column_id, populate_existing=True)
+    if col is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy cột")
+    n_cols = db.scalar(select(func.count()).where(BoardColumn.board_id == board.id))
     if n_cols <= 1:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Bảng phải còn ít nhất 1 cột")
-    board_id = col.board_id
+    board_id = board.id
+    workspace_id = board.workspace_id
+    had_named = (
+        db.scalar(select(Task.id).where(Task.column_id == col.id, Task.assignee_name.is_not(None)).limit(1))
+        is not None
+    )
     db.delete(col)  # các thẻ trong cột bị xóa theo (ON DELETE CASCADE)
     db.commit()
     board_changed(background, board_id, user.id)
+    if had_named:
+        publish_event(workspace_room(workspace_id), {"type": "names_updated"})
     return Response(status_code=status.HTTP_204_NO_CONTENT)

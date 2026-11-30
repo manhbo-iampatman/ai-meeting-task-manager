@@ -35,3 +35,7 @@ Thumbs.db
 
 # Cấu hình riêng của Claude Code trên máy này
 .claude/
+
+# Giấy tờ cá nhân của người làm khóa luận (repo công khai) — giữ trên máy, không đưa lên GitHub
+docs/*.docx
+docs/chu_ky_*.png

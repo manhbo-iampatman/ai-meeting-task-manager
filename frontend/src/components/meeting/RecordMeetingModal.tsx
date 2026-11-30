@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Mic, Pause, Play, Square } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Mic, Pause, Play, Square, Upload } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRecorder } from '../../hooks/useRecorder'
@@ -8,6 +8,17 @@ import { formatClock, formatDate, todayISO } from '../../lib/utils'
 import Modal from '../Modal'
 import { Button, ErrorText, Input, Label } from '../ui'
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function validIsoDate(value: string): string {
+  if (ISO_DATE_RE.test(value)) {
+    const [y, m, d] = value.split('-').map(Number)
+    const dt = new Date(y, m - 1, d)
+    if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) return value
+  }
+  return todayISO()
+}
+
 /** E1: ghi âm cuộc họp trực tiếp trên trình duyệt. */
 export default function RecordMeetingModal({ workspaceId, onClose }: { workspaceId: number; onClose: () => void }) {
   const navigate = useNavigate()
@@ -15,30 +26,42 @@ export default function RecordMeetingModal({ workspaceId, onClose }: { workspace
   const rec = useRecorder()
   const [date, setDate] = useState(todayISO())
   const [title, setTitle] = useState('')
+  const [stopping, setStopping] = useState(false)
+  const stoppingRef = useRef(false)
   const [uploadPct, setUploadPct] = useState<number | null>(null)
   const [uploadError, setUploadError] = useState('')
 
   const active = rec.state === 'recording' || rec.state === 'paused'
-  const finalTitle = title.trim() || `Họp ngày ${formatDate(date)}`
+  const locked = active || rec.state === 'requesting' || uploadPct !== null || stopping
+  const safeDate = validIsoDate(date)
+  const finalTitle = title.trim() || `Họp ngày ${formatDate(safeDate)}`
 
   async function stopAndUpload() {
-    const meta = await rec.stop()
-    if (!meta) return
+    if (stoppingRef.current) return
+    stoppingRef.current = true
+    setStopping(true)
     setUploadError('')
-    setUploadPct(0)
     try {
-      const m = await uploadRecording(meta, setUploadPct)
+      const meta = await rec.stop()
+      if (!meta) return
+      const meetingDate = validIsoDate(meta.meetingDate)
+      const uploadMeta = meta.meetingDate === meetingDate ? meta : { ...meta, meetingDate }
+      setUploadPct(0)
+      const m = await uploadRecording(uploadMeta, setUploadPct)
       qc.invalidateQueries({ queryKey: ['meetings', workspaceId] })
       navigate(`/meetings/${m.id}`)
     } catch (e) {
       setUploadPct(null)
       setUploadError((e as Error).message)
       qc.invalidateQueries({ queryKey: ['pending-recordings', workspaceId] })
+    } finally {
+      stoppingRef.current = false
+      setStopping(false)
     }
   }
 
   const close = () => {
-    if (active) return // đang ghi thì không cho đóng bằng nút Esc / bấm ra ngoài
+    if (locked) return // đang xin quyền mic, đang ghi hoặc đang tải lên thì không cho đóng bằng Esc / bấm ra ngoài
     qc.invalidateQueries({ queryKey: ['pending-recordings', workspaceId] })
     onClose()
   }
@@ -61,7 +84,16 @@ export default function RecordMeetingModal({ workspaceId, onClose }: { workspace
           </div>
           <div>
             <Label>Ngày họp</Label>
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} disabled={rec.state !== 'idle' && rec.state !== 'error'} />
+            <Input
+              type="date"
+              required
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              onBlur={() => {
+                if (!ISO_DATE_RE.test(date)) setDate(todayISO())
+              }}
+              disabled={rec.state !== 'idle' && rec.state !== 'error'}
+            />
           </div>
         </div>
 
@@ -90,7 +122,13 @@ export default function RecordMeetingModal({ workspaceId, onClose }: { workspace
           <div className="flex items-center gap-3">
             {(rec.state === 'idle' || rec.state === 'error') && (
               <button
-                onClick={() => rec.start({ workspaceId, title: finalTitle, meetingDate: date })}
+                type="button"
+                onClick={() => {
+                  const meetingDate = validIsoDate(date)
+                  if (meetingDate !== date) setDate(meetingDate)
+                  const meetingTitle = title.trim() || `Họp ngày ${formatDate(meetingDate)}`
+                  void rec.start({ workspaceId, title: meetingTitle, meetingDate })
+                }}
                 className="btn-danger flex size-16 items-center justify-center rounded-full transition duration-150 hover:scale-105 active:scale-95"
                 aria-label="Bắt đầu ghi âm"
               >
@@ -99,7 +137,7 @@ export default function RecordMeetingModal({ workspaceId, onClose }: { workspace
             )}
             {active && (
               <>
-                <Button variant="secondary" onClick={rec.state === 'recording' ? rec.pause : rec.resume}>
+                <Button variant="secondary" disabled={stopping} onClick={rec.state === 'recording' ? rec.pause : rec.resume}>
                   {rec.state === 'recording' ? (
                     <>
                       <Pause aria-hidden="true" /> Tạm dừng
@@ -110,10 +148,15 @@ export default function RecordMeetingModal({ workspaceId, onClose }: { workspace
                     </>
                   )}
                 </Button>
-                <Button variant="danger" onClick={stopAndUpload}>
-                  <Square aria-hidden="true" /> Dừng & xử lý
+                <Button variant="danger" loading={stopping} disabled={stopping} onClick={stopAndUpload}>
+                  {!stopping && <Square aria-hidden="true" />} {stopping ? 'Đang xử lý…' : 'Dừng & xử lý'}
                 </Button>
               </>
+            )}
+            {rec.state === 'stopped' && uploadPct === null && (
+              <Button variant="primary" loading={stopping} disabled={stopping} onClick={stopAndUpload}>
+                {!stopping && <Upload aria-hidden="true" />} Tải lên bản ghi
+              </Button>
             )}
           </div>
         </div>
@@ -136,7 +179,7 @@ export default function RecordMeetingModal({ workspaceId, onClose }: { workspace
         )}
 
         <div className="flex justify-end">
-          <Button variant="ghost" onClick={close} disabled={active || uploadPct !== null}>
+          <Button variant="ghost" onClick={close} disabled={locked}>
             {rec.state === 'stopped' ? 'Đóng' : 'Hủy'}
           </Button>
         </div>

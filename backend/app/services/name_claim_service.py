@@ -122,10 +122,21 @@ def claim(db: Session, workspace_id: int, member: WorkspaceMember, key: str) -> 
 
     Chỉ `flush`; route commit một lần → nhận tên là một transaction.
     """
+    # Khóa dòng Workspace để các request nhận tên đồng thời (bấm đúp hoặc 2 người nhận cùng tên) chạy tuần tự
+    ws = db.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update())
+    if ws is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy nhóm")
+    member = db.get(WorkspaceMember, (workspace_id, member.user_id), populate_existing=True)
+    if member is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy nhóm")
+
+    user = member.user
+    if has_claimed(db, workspace_id, user.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Bạn đã nhận một tên trong nhóm này rồi")
+
     pending = collect_pending(db, workspace_id).get(name_key(key))
     if pending is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Tên này không còn chờ nhận (có thể người khác vừa nhận)")
-    user = member.user
 
     for t, _ in pending.tasks:
         t.assignee_id, t.assignee_name = user.id, None
@@ -135,7 +146,7 @@ def claim(db: Session, workspace_id: int, member: WorkspaceMember, key: str) -> 
     # Lưu thành biệt danh → cuộc họp sau AI tự ghép "Su" = người này (nếu chưa có biệt danh tương đương)
     nicknames = list(member.nicknames or [])
     added = None
-    if not any(name_key(n) == pending.key for n in nicknames):
+    if len(nicknames) < 10 and not any(name_key(n) == pending.key for n in nicknames):
         added = pending.name[:50]
         member.nicknames = nicknames + [added]
 
@@ -151,11 +162,10 @@ def claim(db: Session, workspace_id: int, member: WorkspaceMember, key: str) -> 
     db.add(c)
     db.flush()
 
-    ws = db.get(Workspace, workspace_id)
     payload = {
         "claim_id": c.id,
         "workspace_id": workspace_id,
-        "workspace_name": ws.name if ws else "",
+        "workspace_name": ws.name,
         "name": c.name,
         "task_count": len(c.task_ids),
         "draft_count": len(c.draft_ids),
@@ -194,7 +204,7 @@ def undo(db: Session, c: NameClaim, actor: User) -> set[int]:
             t.assignee_id, t.assignee_name = None, c.name
             boards.add(t.board_id)
     for d in drafts:
-        if d.status != ExtractedTaskStatus.ACCEPTED and d.assignee_id == c.user_id:
+        if d.assignee_id == c.user_id:
             d.assignee_id, d.assignee_name, d.assignee_match = None, c.name, "none"
 
     member = db.get(WorkspaceMember, (c.workspace_id, c.user_id))

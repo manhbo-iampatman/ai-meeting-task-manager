@@ -26,8 +26,16 @@ class WindowsSimpleWorker(SimpleWorker):
     death_penalty_class = TimerDeathPenalty
 
 
+def _configure_stdio_utf8() -> None:
+    """Đặt UTF-8 cho cả stdout và stderr để console Windows in được tiếng Việt (kể cả logging)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8")
+
+
 def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8")  # console Windows in được tiếng Việt
+    _configure_stdio_utf8()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     log = logging.getLogger("worker")
 

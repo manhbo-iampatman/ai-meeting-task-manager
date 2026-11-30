@@ -8,6 +8,7 @@ import {
   getMeetingAudioUrl,
   getWorkspace,
   mergeLateTrack,
+  polishTranscript,
   retryMeeting,
   summarizeMeeting,
   updateMeeting,
@@ -21,20 +22,21 @@ import SummaryView from '../components/meeting/SummaryView'
 import TranscriptView from '../components/meeting/TranscriptView'
 import { Button, ErrorText, Spinner } from '../components/ui'
 import { useWorkspaceSocket } from '../hooks/useWorkspaceSocket'
-import { errorMessage, formatBytes, formatClock, formatDate, formatDateTime } from '../lib/utils'
+import { copyText, errorMessage, formatBytes, formatClock, formatDate, formatDateTime } from '../lib/utils'
 
 const PROCESSING = new Set(['queued', 'transcribing', 'summarizing'])
 
 /** Các bước xử lý — hiển thị dạng "đường đi" để người dùng biết hệ thống đang ở đâu. */
 function Pipeline({ m }: { m: MeetingDetail }) {
-  const [waitedLong, setWaitedLong] = useState(false)
+  const [waitedStatus, setWaitedStatus] = useState<string | null>(null)
+  const waitedLong = waitedStatus === m.status
   useEffect(() => {
-    setWaitedLong(false)
+    const status = m.status
     // Đứng ở hàng đợi quá 15 giây → có thể worker chưa chạy.
     // AI tóm tắt quá 20 giây (bình thường 3–20 giây) → có thể Gemini đang quá tải.
-    const ms = m.status === 'queued' ? 15000 : m.status === 'summarizing' ? 20000 : 0
+    const ms = status === 'queued' ? 15000 : status === 'summarizing' ? 20000 : 0
     if (!ms) return
-    const t = setTimeout(() => setWaitedLong(true), ms)
+    const t = setTimeout(() => setWaitedStatus(status), ms)
     return () => clearTimeout(t)
   }, [m.status])
 
@@ -136,6 +138,14 @@ export default function MeetingPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const audioRef = useRef<HTMLAudioElement>(null)
+  const [copied, setCopied] = useState(false)
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+    }
+  }, [])
 
   const { data: m, isLoading, error } = useQuery({
     queryKey: ['meeting', id],
@@ -146,14 +156,30 @@ export default function MeetingPage() {
       return d && (PROCESSING.has(d.status) || (d.source_type === 'online' && d.status === 'uploaded')) ? 5000 : false
     },
   })
+  // Khóa phiên bản âm thanh: chỉ đổi khi file ghi âm thực sự đổi (remux .webm xong, hoàn tất nhận dạng,
+  // hoặc trộn thêm ghi âm người đến muộn) — không nạp lại khi chỉ sửa chữ / tóm tắt / duyệt thẻ.
+  const audioReady = m
+    ? m.status === 'transcribed' || m.status === 'summarizing' || m.status === 'review' || m.status === 'done'
+    : false
+  const mergedTracksKey = (m?.tracks ?? [])
+    .filter((t) => t.merged)
+    .map((t) => t.id)
+    .sort((a, b) => a - b)
+    .join(',')
+  const audioVersion = m
+    ? `${audioReady ? 1 : 0}:${m.audio_size ?? 0}:${m.duration_sec ?? m.transcript?.duration_sec ?? 0}:${mergedTracksKey}`
+    : ''
   // Link nghe lại ghi âm kèm "vé" riêng (hết hạn sau 12 giờ). Giữ nguyên link suốt lúc xem trang
-  // (staleTime: Infinity): đổi link giữa chừng thì thẻ <audio> sẽ phát lại từ đầu.
+  // (staleTime: Infinity), chỉ cấp lại khi `audioVersion` đổi để <audio> nạp bản đã remux / trộn mới.
   const { data: audioUrl } = useQuery({
-    queryKey: ['meeting-audio', id],
+    queryKey: ['meeting-audio', id, audioVersion],
     queryFn: () => getMeetingAudioUrl(id),
     enabled: !!m?.has_audio,
     staleTime: Infinity,
   })
+  const audioSrc = audioUrl
+    ? `${audioUrl}${audioUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(audioVersion)}`
+    : undefined
   const live = useWorkspaceSocket(m?.workspace_id)
   // Thành viên + bảng của nhóm: để chọn người làm và chọn bảng khi duyệt đầu việc (GĐ5)
   const { data: ws } = useQuery({
@@ -170,6 +196,7 @@ export default function MeetingPage() {
   const summarize = useMutation({ mutationFn: () => summarizeMeeting(id), onSuccess: setData })
   const rename = useMutation({ mutationFn: (title: string) => updateMeeting(id, { title }), onSuccess: setData })
   const save = useMutation({ mutationFn: (segs: Segment[]) => updateTranscript(id, segs), onSuccess: setData })
+  const polish = useMutation({ mutationFn: () => polishTranscript(id), onSuccess: setData })
   const mergeTrack = useMutation({ mutationFn: (trackId: number) => mergeLateTrack(id, trackId), onSuccess: setData })
   const remove = useMutation({
     mutationFn: () => deleteMeeting(id),
@@ -180,7 +207,7 @@ export default function MeetingPage() {
   })
 
   if (isLoading) return <Spinner />
-  if (error || !m) return <p className="p-8 text-center text-rose-600">{errorMessage(error, 'Không tìm thấy cuộc họp')}</p>
+  if (!m) return <p className="p-8 text-center text-rose-600">{errorMessage(error, 'Không tìm thấy cuộc họp')}</p>
 
   const tr = m.transcript
   const processing = PROCESSING.has(m.status)
@@ -192,8 +219,16 @@ export default function MeetingPage() {
   // Online Meeting: người có ghi âm nhưng trình duyệt chưa báo "gửi xong" → bản ghi có thể thiếu lời của họ
   const missingTracks = (m.tracks ?? []).filter((t) => t.has_audio && !t.finished)
 
-  const copyText = async () => {
-    if (tr) await navigator.clipboard.writeText(tr.full_text)
+  const handleCopy = async () => {
+    if (!tr) return
+    if (await copyText(tr.full_text)) {
+      setCopied(true)
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = setTimeout(() => {
+        setCopied(false)
+        copiedTimerRef.current = null
+      }, 1500)
+    }
   }
   const downloadText = () => {
     if (!tr) return
@@ -236,7 +271,7 @@ export default function MeetingPage() {
           {m.has_audio && (
             <div className="glass rounded-2xl border p-3">
               {/* Chưa có link thì vẫn hiện thẻ <audio> (không src) để thanh phát không "nhảy" bố cục */}
-              <audio ref={audioRef} controls preload="metadata" src={audioUrl} className="w-full" />
+              <audio ref={audioRef} controls preload="metadata" src={audioSrc} className="w-full" />
             </div>
           )}
 
@@ -244,12 +279,12 @@ export default function MeetingPage() {
             <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-4">
               <p className="text-sm font-medium text-rose-700">Xử lý ghi âm thất bại</p>
               <p className="break-words text-sm text-rose-700">{m.error}</p>
-              {m.source_type !== 'text' && (
+              {m.can_review && m.source_type !== 'text' && (m.has_audio || m.tracks.some((t) => t.has_audio)) && (
                 <Button onClick={() => retry.mutate()} disabled={retry.isPending}>
                   <RotateCw aria-hidden="true" /> Thử lại
                 </Button>
               )}
-              <ErrorText>{retry.error && errorMessage(retry.error)}</ErrorText>
+              {m.can_review && <ErrorText>{retry.error && errorMessage(retry.error)}</ErrorText>}
             </div>
           )}
 
@@ -317,7 +352,8 @@ export default function MeetingPage() {
               <p className="text-sm font-medium text-amber-800">AI chưa tóm tắt được cuộc họp</p>
               <p className="break-words text-sm text-amber-800">{summarizeError}</p>
               <p className="text-xs text-amber-700">
-                Bản ghi vẫn còn nguyên{m.summary ? ', kết quả tóm tắt lần trước vẫn được giữ' : ''}. Bấm nút tóm tắt ở cột bên phải để thử lại.
+                Bản ghi vẫn còn nguyên{m.summary ? ', kết quả tóm tắt lần trước vẫn được giữ' : ''}.
+                {m.can_review && ' Bấm nút tóm tắt ở cột bên phải để thử lại.'}
               </p>
             </div>
           )}
@@ -326,6 +362,7 @@ export default function MeetingPage() {
             <>
               <SummaryView summary={m.summary} />
               <ExtractedTasksView
+                key={m.id}
                 meeting={m}
                 members={ws?.members.map((x) => x.user) ?? []}
                 boards={ws?.boards ?? []}
@@ -339,12 +376,15 @@ export default function MeetingPage() {
             <TranscriptView
               segments={tr.segments}
               audioRef={audioRef}
-              editable={!processing}
+              editable={m.can_review && !processing}
               saving={save.isPending}
-              onSave={(segs) => save.mutateAsync(segs)}
+              onSave={m.can_review ? (segs) => save.mutateAsync(segs) : undefined}
+              polishing={polish.isPending}
+              polishError={m.can_review && polish.error ? errorMessage(polish.error) : null}
+              onPolish={m.can_review ? () => polish.mutate() : undefined}
             />
           )}
-          <ErrorText>{save.error && errorMessage(save.error)}</ErrorText>
+          {m.can_review && <ErrorText>{save.error && errorMessage(save.error)}</ErrorText>}
         </div>
 
         <aside className="space-y-4">
@@ -394,8 +434,8 @@ export default function MeetingPage() {
             </dl>
             {tr && (
               <div className="mt-3 flex gap-2">
-                <Button variant="secondary" className="flex-1" onClick={copyText}>
-                  Sao chép
+                <Button variant="secondary" className="flex-1" onClick={handleCopy}>
+                  {copied ? 'Đã chép' : 'Sao chép'}
                 </Button>
                 <Button variant="secondary" className="flex-1" onClick={downloadText}>
                   Tải .txt
@@ -404,7 +444,7 @@ export default function MeetingPage() {
             )}
           </div>
 
-          {tr && !transcribing && (
+          {m.can_review && tr && !transcribing && (
             <div className="rounded-xl border border-dashed border-brand-200 bg-brand-50/50 p-4 text-sm">
               <h3 className="font-semibold text-brand-800">{m.summary ? 'Tóm tắt bằng AI' : 'Bước tiếp theo'}</h3>
               <p className="mt-1 text-brand-900/70">
@@ -427,7 +467,7 @@ export default function MeetingPage() {
               <Button
                 className="mt-3 w-full"
                 variant={m.summary ? 'secondary' : 'primary'}
-                disabled={processing || summarize.isPending}
+                disabled={processing || summarize.isPending || polish.isPending}
                 onClick={() => {
                   if (
                     m.summary &&
@@ -458,31 +498,54 @@ export default function MeetingPage() {
             </div>
           )}
 
-          <div className="flex flex-col items-start gap-1">
-            <button
-              className="text-sm text-slate-600 hover:underline"
-              onClick={() => {
-                const t = prompt('Tên cuộc họp', m.title)
-                if (t?.trim()) rename.mutate(t.trim())
-              }}
-            >
-              Đổi tên
-            </button>
-            {m.source_type !== 'text' && !processing && m.status !== 'failed' && (
+          {m.can_review && (
+            <div className="flex flex-col items-start gap-1">
               <button
-                className="text-sm text-slate-600 hover:underline"
-                onClick={() => confirm('Chạy lại nhận dạng giọng nói? Các chỉnh sửa tay trên bản ghi sẽ bị thay thế.') && retry.mutate()}
+                type="button"
+                disabled={rename.isPending}
+                className="text-sm text-slate-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => {
+                  const t = prompt('Tên cuộc họp', m.title)
+                  if (t?.trim()) rename.mutate(t.trim())
+                }}
               >
-                Nhận dạng lại
+                Đổi tên
               </button>
-            )}
-            <button
-              className="text-sm text-rose-600 hover:underline"
-              onClick={() => confirm(`Xóa cuộc họp “${m.title}” và file ghi âm?`) && remove.mutate()}
-            >
-              Xóa cuộc họp
-            </button>
-          </div>
+              {m.source_type !== 'text' &&
+                !processing &&
+                m.status !== 'failed' &&
+                m.status !== 'uploaded' &&
+                (m.has_audio || m.tracks.some((t) => t.has_audio)) && (
+                  <button
+                    type="button"
+                    disabled={retry.isPending}
+                    className="text-sm text-slate-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() =>
+                      confirm('Chạy lại nhận dạng giọng nói? Các chỉnh sửa tay trên bản ghi sẽ bị thay thế.') && retry.mutate()
+                    }
+                  >
+                    Nhận dạng lại
+                  </button>
+                )}
+              <button
+                type="button"
+                disabled={remove.isPending}
+                className="text-sm text-rose-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => confirm(`Xóa cuộc họp “${m.title}” và file ghi âm?`) && remove.mutate()}
+              >
+                Xóa cuộc họp
+              </button>
+              <ErrorText>
+                {rename.error
+                  ? errorMessage(rename.error)
+                  : m.status !== 'failed' && retry.error
+                    ? errorMessage(retry.error)
+                    : remove.error
+                      ? errorMessage(remove.error)
+                      : null}
+              </ErrorText>
+            </div>
+          )}
         </aside>
       </div>
     </div>

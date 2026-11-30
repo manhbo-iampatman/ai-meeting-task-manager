@@ -1,13 +1,65 @@
-"""Chọn bộ STT theo cấu hình. Mô hình được nạp 1 lần rồi giữ lại trong RAM/VRAM."""
+"""Chọn bộ STT theo cấu hình. Mô hình được nạp 1 lần rồi giữ lại trong RAM/VRAM.
+
+Hỗ trợ `unload_stt_provider()` để tạm nhả VRAM (trên GPU 4GB như RTX 3050) trước khi
+chạy LLM cục bộ (Ollama), và tự động nạp lại (`load_model()`) khi gọi `get_stt_provider()`.
+"""
+
+import gc
+import logging
 
 from app.ai.stt.base import STTProvider
 from app.core.config import get_settings
 
+log = logging.getLogger(__name__)
+
 _provider: STTProvider | None = None
+
+
+def _clear_cuda_cache() -> None:
+    gc.collect()
+    try:
+        import torch  # type: ignore[import-not-found]
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def unload_stt_provider() -> None:
+    """Giải phóng trọng số Whisper khỏi VRAM để nhường bộ nhớ GPU cho tác vụ khác (vd: Ollama)."""
+    global _provider
+    if _provider is None:
+        return
+
+    ct2_model = getattr(getattr(_provider, "model", None), "model", None)
+    unload_fn = getattr(ct2_model, "unload_model", None)
+    if callable(unload_fn):
+        try:
+            if getattr(ct2_model, "model_is_loaded", True):
+                unload_fn()
+                log.info("Đã tạm nhả mô hình STT (%s) khỏi VRAM", getattr(_provider, "name", "stt"))
+        except Exception:  # noqa: BLE001
+            log.warning("Không gọi được unload_model(), giải phóng toàn bộ STT provider", exc_info=True)
+            _provider = None
+    else:
+        _provider = None
+
+    _clear_cuda_cache()
 
 
 def get_stt_provider() -> STTProvider:
     global _provider
+    if _provider is not None:
+        ct2_model = getattr(getattr(_provider, "model", None), "model", None)
+        if ct2_model is not None and getattr(ct2_model, "model_is_loaded", True) is False:
+            try:
+                ct2_model.load_model()
+                log.info("Đã nạp lại mô hình STT (%s) vào GPU", getattr(_provider, "name", "stt"))
+            except Exception:  # noqa: BLE001
+                log.warning("Nạp lại mô hình STT bằng load_model() thất bại, khởi tạo lại từ đầu", exc_info=True)
+                _provider = None
+
     if _provider is None:
         s = get_settings()
         if s.STT_PROVIDER == "local":
@@ -22,3 +74,6 @@ def get_stt_provider() -> STTProvider:
         else:
             raise NotImplementedError("Groq STT sẽ cài đặt ở Giai đoạn 7")
     return _provider
+
+
+__all__ = ["STTProvider", "get_stt_provider", "unload_stt_provider"]

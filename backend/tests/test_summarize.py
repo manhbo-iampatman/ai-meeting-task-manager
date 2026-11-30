@@ -71,7 +71,7 @@ def _setup(client):
     nam = register(client, "nam@example.com", "Nguyễn Văn Nam")
     lan = register(client, "lan@example.com", "Trần Thị Lan")
     ws = client.post("/api/workspaces", json={"name": "Nhóm KLTN"}, headers=auth(nam)).json()
-    client.post(f"/api/workspaces/{ws['id']}/members", json={"email": "lan@example.com"}, headers=auth(nam))
+    client.post("/api/workspaces/join", json={"invite_code": ws["invite_code"]}, headers=auth(lan))
     client.patch(
         f"/api/workspaces/{ws['id']}/members/{lan['_user']['id']}", json={"nicknames": ["Lan", "chị Lan"]}, headers=auth(nam)
     )

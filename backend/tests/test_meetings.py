@@ -249,7 +249,7 @@ def test_edit_transcript_and_delete(client, monkeypatch):
     assert tr["edited"] is True and len(tr["segments"]) == 2
     assert tr["full_text"] == "Chào mọi người. Anh Nam làm phần cơ sở dữ liệu, hạn thứ Sáu."
 
-    path = svc.upload_root() / "meetings" / f"{m['id']}.mp3"
+    path = svc.upload_root() / "meetings" / str(ws["id"]) / f"{m['id']}.mp3"
     assert path.exists()
     assert client.delete(f"/api/meetings/{m['id']}", headers=auth(owner)).status_code == 204
     assert not path.exists()

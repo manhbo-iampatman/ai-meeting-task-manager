@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Pencil } from 'lucide-react'
 import type { Segment } from '../../api/types'
 import { formatClock } from '../../lib/utils'
-import { Button } from '../ui'
+import { Button, ErrorText } from '../ui'
 
 /** Tìm đoạn đang phát: đoạn cuối cùng có start ≤ thời điểm hiện tại. */
 function activeIndex(segments: Segment[], t: number): number {
@@ -29,23 +29,34 @@ export default function TranscriptView({
   editable,
   saving,
   onSave,
+  polishing = false,
+  polishError,
+  onPolish,
 }: {
   segments: Segment[]
   audioRef: RefObject<HTMLAudioElement | null>
   editable: boolean
   saving: boolean
-  onSave: (segments: Segment[]) => Promise<unknown>
+  onSave?: (segments: Segment[]) => Promise<unknown>
+  polishing?: boolean
+  polishError?: string | null
+  onPolish?: () => void
 }) {
   const [editing, setEditing] = useState(false)
+  const [prevEditable, setPrevEditable] = useState(editable)
   const [draft, setDraft] = useState<Segment[]>(segments)
   const [current, setCurrent] = useState(-1)
   const [follow, setFollow] = useState(true)
   const itemRefs = useRef<(HTMLLIElement | null)[]>([])
   const hasTime = segments.some((s) => s.start != null)
 
-  useEffect(() => {
-    if (!editing) setDraft(segments)
-  }, [segments, editing])
+  if (editable !== prevEditable) {
+    setPrevEditable(editable)
+    if (!editable && editing) setEditing(false)
+  }
+
+  const canEdit = editable && !!onSave
+  const isEditing = canEdit && editing
 
   // Theo dõi thời gian phát của audio để tô sáng đoạn tương ứng
   useEffect(() => {
@@ -63,10 +74,10 @@ export default function TranscriptView({
   // Tự cuộn tới đoạn đang phát
   useEffect(() => {
     const audio = audioRef.current
-    if (follow && current >= 0 && audio && !audio.paused && !editing) {
+    if (follow && current >= 0 && audio && !audio.paused && !isEditing) {
       itemRefs.current[current]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     }
-  }, [current, follow, editing, audioRef])
+  }, [current, follow, isEditing, audioRef])
 
   const seek = (t: number | null) => {
     const audio = audioRef.current
@@ -85,18 +96,36 @@ export default function TranscriptView({
           {segments.length} đoạn · {wordCount} từ
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {hasTime && !editing && (
+          {hasTime && !isEditing && (
             <label className="flex items-center gap-1 text-xs text-slate-600">
               <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
               Tự cuộn theo audio
             </label>
           )}
-          {editable && !editing && (
-            <Button variant="secondary" onClick={() => setEditing(true)}>
+          {editable && !isEditing && onPolish && (
+            <Button
+              variant="secondary"
+              loading={polishing}
+              disabled={saving}
+              title="Dùng Gemini Flash-Lite rà lỗi chính tả & từ tiếng Anh, giữ nguyên tên người nói và mốc thời gian"
+              onClick={onPolish}
+            >
+              {polishing ? 'Đang rà lỗi chính tả…' : '✨ Sửa lỗi chính tả bằng AI'}
+            </Button>
+          )}
+          {canEdit && !isEditing && (
+            <Button
+              variant="secondary"
+              disabled={polishing}
+              onClick={() => {
+                setDraft(segments)
+                setEditing(true)
+              }}
+            >
               <Pencil aria-hidden="true" /> Sửa bản ghi
             </Button>
           )}
-          {editing && (
+          {isEditing && (
             <>
               <Button
                 variant="ghost"
@@ -108,7 +137,15 @@ export default function TranscriptView({
               >
                 Hủy
               </Button>
-              <Button onClick={() => onSave(draft).then(() => setEditing(false))} disabled={saving}>
+              <Button
+                onClick={() => {
+                  if (!onSave) return
+                  void onSave(draft)
+                    .then(() => setEditing(false))
+                    .catch(() => {})
+                }}
+                disabled={saving}
+              >
                 {saving ? 'Đang lưu…' : 'Lưu bản ghi'}
               </Button>
             </>
@@ -116,7 +153,19 @@ export default function TranscriptView({
         </div>
       </div>
 
-      {editing && (
+      {editable && !isEditing && onPolish && (
+        <p className="border-b border-slate-100 bg-slate-50/60 px-4 py-1.5 text-xs text-slate-500">
+          Dùng Gemini Flash-Lite rà lỗi chính tả &amp; từ tiếng Anh, giữ nguyên tên người nói và mốc thời gian.
+        </p>
+      )}
+
+      {editable && onPolish && polishError && !isEditing && (
+        <div className="border-b border-rose-100 px-4 py-2">
+          <ErrorText>{polishError}</ErrorText>
+        </div>
+      )}
+
+      {isEditing && (
         <p className="border-b border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-800">
           Sửa các chỗ AI nghe nhầm (đặc biệt là <b>tên người</b> và <b>ngày tháng</b>) để bước tóm tắt & tạo đầu việc chính xác hơn.
           Xóa hết chữ trong 1 đoạn để bỏ đoạn đó.
@@ -124,13 +173,13 @@ export default function TranscriptView({
       )}
 
       <ul className="max-h-[60vh] divide-y divide-slate-50 overflow-y-auto">
-        {(editing ? draft : segments).map((s, i) => (
+        {(isEditing ? draft : segments).map((s, i) => (
           <li
             key={i}
             ref={(el) => {
               itemRefs.current[i] = el
             }}
-            className={`flex gap-3 px-4 py-2 ${!editing && i === current ? 'bg-brand-50' : ''}`}
+            className={`flex gap-3 px-4 py-2 ${!isEditing && i === current ? 'bg-brand-50' : ''}`}
           >
             {s.start != null ? (
               <button
@@ -144,7 +193,7 @@ export default function TranscriptView({
             ) : (
               <span className="mt-0.5 w-6 shrink-0 text-right font-mono text-xs text-slate-400">{i + 1}</span>
             )}
-            {editing ? (
+            {isEditing ? (
               <div className="w-full">
                 {s.speaker && <div className="mb-0.5 text-xs font-semibold text-brand-700">{s.speaker}</div>}
               <textarea

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -57,6 +57,9 @@ class MeetingRoom(TimestampMixin, Base):
     meeting_id: Mapped[int | None] = mapped_column(ForeignKey("meetings.id", ondelete="SET NULL"))
     # Đã đưa cuộc họp vào hàng đợi nhận dạng chưa (ghi âm về sau mốc này là "đến muộn")
     finalized: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Danh sách user_id đã bị trưởng nhóm xóa khỏi nhóm trong lúc phòng này đang mở
+    # (chặn dùng lại link phòng đang mở để tự chui lại vào nhóm)
+    kicked_user_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list, server_default="{}")
 
     host: Mapped[User | None] = relationship(lazy="joined")
     tracks: Mapped[list["MeetingTrack"]] = relationship(

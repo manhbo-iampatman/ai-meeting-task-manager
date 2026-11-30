@@ -4,7 +4,7 @@ FastAPI tự kiểm tra dữ liệu gửi lên theo schema; sai định dạng �
 kèm lý do, route không cần tự viết code kiểm tra.
 """
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.schemas.common import UserBrief
 
@@ -37,6 +37,21 @@ class LoginIn(BaseModel):
     password: str
 
 
+class GoogleLoginIn(BaseModel):
+    credential: str | None = Field(default=None, min_length=10, max_length=8192)
+    access_token: str | None = Field(default=None, min_length=10, max_length=4096)
+
+    @model_validator(mode="after")
+    def require_token(self) -> "GoogleLoginIn":
+        if not self.credential and not self.access_token:
+            raise ValueError("Thiếu thông tin xác thực từ Google")
+        return self
+
+
+class AuthConfigOut(BaseModel):
+    google_client_id: str | None = None
+
+
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -46,3 +61,21 @@ class TokenOut(BaseModel):
 class UpdateMeIn(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=100)
     avatar_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("full_name")
+    @classmethod
+    def strip_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        if not v:
+            raise ValueError("Họ tên không được để trống")
+        return v
+
+    @field_validator("avatar_url")
+    @classmethod
+    def strip_avatar(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        return v or None

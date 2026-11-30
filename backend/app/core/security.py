@@ -7,6 +7,8 @@
   Server chỉ cần kiểm tra chữ ký là biết ai đang gọi — không cần lưu phiên.
 """
 
+import hashlib
+import hmac
 from datetime import UTC, datetime, timedelta
 
 import bcrypt
@@ -44,21 +46,50 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int) -> str:
+def password_version(password_hash: str) -> str:
+    """Dấu vân tay ngắn (16 ký tự hex) của password_hash để gắn vào JWT.
+
+    Khi tài khoản đổi mật khẩu hoặc bị vô hiệu hóa mật khẩu (vd. xác minh qua Google),
+    password_hash thay đổi → dấu vân tay đổi → mọi JWT cũ lập tức mất hiệu lực mà không
+    cần lưu bảng thu hồi trong CSDL.
+    """
+    secret = get_settings().JWT_SECRET.encode("utf-8")
+    return hmac.new(secret, password_hash.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+
+
+def verify_password_version(pv: str | None, password_hash: str) -> bool:
+    """Kiểm tra dấu vân tay `pv` trong JWT có khớp `password_hash` hiện tại không."""
+    if not pv:
+        return False
+    return hmac.compare_digest(pv, password_version(password_hash))
+
+
+def create_access_token(user_id: int, password_hash: str | None = None) -> str:
     now = datetime.now(UTC)
-    payload = {"sub": str(user_id), "iat": now, "exp": now + ACCESS_TOKEN_EXPIRE}
+    payload: dict = {"sub": str(user_id), "iat": now, "exp": now + ACCESS_TOKEN_EXPIRE}
+    if password_hash is not None:
+        payload["pv"] = password_version(password_hash)
     return jwt.encode(payload, get_settings().JWT_SECRET, algorithm=ALGORITHM)
 
 
-def decode_access_token(token: str) -> int | None:
-    """Trả về user_id nếu token hợp lệ và chưa hết hạn, ngược lại None."""
+def decode_access_token_claims(token: str) -> tuple[int, str | None] | None:
+    """Trả về `(user_id, pv)` nếu token hợp lệ và chưa hết hạn, ngược lại None."""
     try:
         payload = jwt.decode(token, get_settings().JWT_SECRET, algorithms=[ALGORITHM])
         if "purpose" in payload:  # "vé" dùng cho 1 việc (vd. nghe ghi âm) KHÔNG phải vé đăng nhập
             return None
-        return int(payload["sub"])
+        pv = payload.get("pv")
+        if pv is not None and not isinstance(pv, str):
+            return None
+        return int(payload["sub"]), pv
     except (jwt.PyJWTError, KeyError, ValueError):
         return None
+
+
+def decode_access_token(token: str) -> int | None:
+    """Trả về user_id nếu token hợp lệ và chưa hết hạn, ngược lại None."""
+    claims = decode_access_token_claims(token)
+    return claims[0] if claims is not None else None
 
 
 # ---------- "Vé" dùng cho đúng 1 việc ----------

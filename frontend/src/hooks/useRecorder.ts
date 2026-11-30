@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { addChunk, saveMeta, type RecordingMeta } from '../lib/recordingStore'
+import { addChunk, deleteRecording, saveMeta, type RecordingMeta } from '../lib/recordingStore'
 
 export type RecorderState = 'idle' | 'requesting' | 'recording' | 'paused' | 'stopped' | 'error'
 
@@ -14,6 +14,7 @@ function micErrorMessage(e: unknown): string {
   if (name === 'NotAllowedError') return 'Bạn đã chặn quyền dùng micro. Bấm biểu tượng 🔒 trên thanh địa chỉ để cho phép rồi thử lại.'
   if (name === 'NotFoundError') return 'Không tìm thấy micro trên máy.'
   if (name === 'NotReadableError') return 'Micro đang bị ứng dụng khác sử dụng (Zoom, Meet…).'
+  if (name === 'NotSupportedError') return 'Trình duyệt không hỗ trợ định dạng ghi âm này.'
   if (!window.isSecureContext) return 'Trình duyệt chỉ cho ghi âm trên trang https hoặc localhost.'
   return 'Không mở được micro.'
 }
@@ -34,6 +35,9 @@ export function useRecorder() {
   const [recordingId, setRecordingId] = useState<string | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
 
+  const mountedRef = useRef(true)
+  const attemptRef = useRef(0)
+  const stopPromiseRef = useRef<Promise<RecordingMeta | null> | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
@@ -45,19 +49,37 @@ export function useRecorder() {
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null)
   const pendingWrites = useRef<Promise<unknown>[]>([])
 
-  const cleanup = useCallback(() => {
+  const cleanup = useCallback((resetUi = true) => {
     cancelAnimationFrame(rafRef.current)
+    rafRef.current = 0
     clearInterval(timerRef.current)
+    timerRef.current = 0
     streamRef.current?.getTracks().forEach((t) => t.stop())
     streamRef.current = null
     audioCtxRef.current?.close().catch(() => {})
     audioCtxRef.current = null
     wakeLockRef.current?.release().catch(() => {})
     wakeLockRef.current = null
-    setLevel(0)
+    if (resetUi && mountedRef.current) setLevel(0)
   }, [])
 
-  useEffect(() => cleanup, [cleanup])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      attemptRef.current += 1
+      const rec = recorderRef.current
+      recorderRef.current = null
+      if (rec && rec.state !== 'inactive') {
+        try {
+          rec.stop()
+        } catch {
+          /* đã dừng trước đó */
+        }
+      }
+      cleanup(false)
+    }
+  }, [cleanup])
 
   // Cảnh báo khi đóng tab lúc đang ghi
   useEffect(() => {
@@ -70,8 +92,53 @@ export function useRecorder() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [state])
 
+  /** Dừng ghi, đợi lưu hết các khúc vào IndexedDB, đánh dấu ready và dọn tài nguyên. */
+  const stop = useCallback(async (): Promise<RecordingMeta | null> => {
+    if (stopPromiseRef.current) return stopPromiseRef.current
+    const rec = recorderRef.current
+    const currentMeta = metaRef.current
+    if (!currentMeta) return null
+    if (!rec) {
+      return currentMeta.status === 'ready' ? currentMeta : null
+    }
+
+    const p = (async () => {
+      if (rec.state !== 'inactive') {
+        await new Promise<void>((resolve) => {
+          rec.addEventListener('stop', () => resolve(), { once: true })
+          try {
+            rec.stop()
+          } catch {
+            resolve()
+          }
+        })
+      }
+      await Promise.allSettled(pendingWrites.current)
+      pendingWrites.current = []
+      recorderRef.current = null
+      cleanup(mountedRef.current)
+      const meta: RecordingMeta = { ...currentMeta, status: 'ready', durationSec: elapsedRef.current }
+      metaRef.current = meta
+      await saveMeta(meta).catch(() => {
+        if (mountedRef.current) setSaveFailed(true)
+      })
+      if (mountedRef.current) setState('stopped')
+      return meta
+    })()
+
+    stopPromiseRef.current = p
+    try {
+      return await p
+    } finally {
+      if (stopPromiseRef.current === p) stopPromiseRef.current = null
+    }
+  }, [cleanup])
+
   const start = useCallback(
     async (info: { workspaceId: number; title: string; meetingDate: string }) => {
+      const attempt = ++attemptRef.current
+      const cancelled = () => !mountedRef.current || attemptRef.current !== attempt
+
       setError('')
       setSaveFailed(false)
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
@@ -79,21 +146,39 @@ export function useRecorder() {
         setError('Trình duyệt này không hỗ trợ ghi âm. Hãy dùng Chrome, Edge hoặc Firefox bản mới.')
         return
       }
+      cleanup()
+      pendingWrites.current = []
+      stopPromiseRef.current = null
       setState('requesting')
+
       let stream: MediaStream
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
         })
       } catch (e) {
+        if (cancelled()) return
         setState('error')
         setError(micErrorMessage(e))
+        return
+      }
+      if (cancelled()) {
+        stream.getTracks().forEach((t) => t.stop())
         return
       }
       streamRef.current = stream
 
       const mimeType = pickMimeType()
-      const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 64000 })
+      let rec: MediaRecorder
+      try {
+        rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 64000 })
+      } catch (e) {
+        cleanup()
+        setState('idle')
+        setError(micErrorMessage(e))
+        return
+      }
+
       const id = `rec-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       const meta: RecordingMeta = {
         id,
@@ -110,24 +195,49 @@ export function useRecorder() {
       elapsedRef.current = 0
       setElapsed(0)
       setRecordingId(id)
-      await saveMeta(meta)
+
+      try {
+        await saveMeta(meta)
+      } catch {
+        if (cancelled()) {
+          cleanup(false)
+          return
+        }
+        cleanup()
+        metaRef.current = null
+        setRecordingId(null)
+        setSaveFailed(true)
+        setError('Không lưu tạm được bản ghi trên trình duyệt.')
+        setState('idle')
+        return
+      }
+      if (cancelled()) {
+        cleanup(false)
+        void deleteRecording(id).catch(() => {})
+        return
+      }
 
       // Mỗi khúc dữ liệu → lưu ngay vào IndexedDB
       rec.ondataavailable = (ev) => {
         if (!ev.data || ev.data.size === 0) return
-        const p = addChunk(id, seqRef.current++, ev.data).catch(() => setSaveFailed(true))
+        const p = addChunk(id, seqRef.current++, ev.data).catch(() => {
+          if (mountedRef.current) setSaveFailed(true)
+        })
         pendingWrites.current.push(p)
       }
       rec.onerror = () => {
-        setError('Ghi âm bị lỗi giữa chừng. Phần đã ghi vẫn được giữ lại.')
+        if (mountedRef.current) setError('Ghi âm bị lỗi giữa chừng. Phần đã ghi vẫn được giữ lại.')
       }
-      // Micro bị rút ra / bị ứng dụng khác chiếm → dừng ghi, giữ phần đã ghi
-      stream.getAudioTracks()[0]?.addEventListener('ended', () => {
-        if (rec.state !== 'inactive') {
+      // Micro bị rút ra / bị ứng dụng khác chiếm → dừng sạch, đánh dấu ready và giải phóng tài nguyên
+      stream.getAudioTracks()[0]?.addEventListener(
+        'ended',
+        () => {
+          if (cancelled() || recorderRef.current !== rec) return
           setError('Micro bị ngắt. Phần đã ghi vẫn được giữ lại.')
-          rec.stop()
-        }
-      })
+          void stop()
+        },
+        { once: true },
+      )
 
       // Đo âm lượng để vẽ thanh mức âm
       try {
@@ -151,9 +261,41 @@ export function useRecorder() {
 
       try {
         const wl = (navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock
-        wakeLockRef.current = (await wl?.request('screen')) ?? null
+        const lock = (await wl?.request('screen')) ?? null
+        if (cancelled()) {
+          lock?.release().catch(() => {})
+          cleanup(false)
+          void deleteRecording(id).catch(() => {})
+          return
+        }
+        wakeLockRef.current = lock
       } catch {
+        if (cancelled()) {
+          cleanup(false)
+          void deleteRecording(id).catch(() => {})
+          return
+        }
         /* không giữ được màn hình sáng cũng không sao */
+      }
+
+      if (cancelled()) {
+        cleanup(false)
+        void deleteRecording(id).catch(() => {})
+        return
+      }
+
+      recorderRef.current = rec
+      try {
+        rec.start(1000)
+      } catch (e) {
+        recorderRef.current = null
+        cleanup()
+        metaRef.current = null
+        setRecordingId(null)
+        void deleteRecording(id).catch(() => {})
+        setState('idle')
+        setError(micErrorMessage(e))
+        return
       }
 
       timerRef.current = window.setInterval(() => {
@@ -167,11 +309,9 @@ export function useRecorder() {
         }
       }, 1000)
 
-      recorderRef.current = rec
-      rec.start(1000)
       setState('recording')
     },
-    [],
+    [cleanup, stop],
   )
 
   const pause = useCallback(() => {
@@ -187,26 +327,6 @@ export function useRecorder() {
       setState('recording')
     }
   }, [])
-
-  /** Dừng ghi, đợi lưu hết các khúc vào IndexedDB, trả về thông tin bản ghi. */
-  const stop = useCallback(async (): Promise<RecordingMeta | null> => {
-    const rec = recorderRef.current
-    if (!rec || !metaRef.current) return null
-    if (rec.state !== 'inactive') {
-      await new Promise<void>((resolve) => {
-        rec.addEventListener('stop', () => resolve(), { once: true })
-        rec.stop()
-      })
-    }
-    await Promise.allSettled(pendingWrites.current)
-    pendingWrites.current = []
-    cleanup()
-    const meta = { ...metaRef.current, status: 'ready' as const, durationSec: elapsedRef.current }
-    metaRef.current = meta
-    await saveMeta(meta)
-    setState('stopped')
-    return meta
-  }, [cleanup])
 
   return { state, elapsed, level, error, recordingId, saveFailed, start, pause, resume, stop }
 }

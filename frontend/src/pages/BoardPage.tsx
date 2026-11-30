@@ -6,7 +6,7 @@ import { createColumn, deleteBoard, getBoard, renameBoard } from '../api/endpoin
 import type { Priority, Task } from '../api/types'
 import KanbanBoard from '../components/board/KanbanBoard'
 import TaskModal from '../components/board/TaskModal'
-import { FIELD, Spinner } from '../components/ui'
+import { ErrorText, FIELD, Spinner } from '../components/ui'
 import { useBoardSocket } from '../hooks/useBoardSocket'
 import { dueState, errorMessage, PRIORITY } from '../lib/utils'
 import { useAuth } from '../stores/auth'
@@ -32,31 +32,53 @@ export default function BoardPage() {
   const closeTask = useCallback(() => setParams({}), [setParams])
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['board', id] })
-  const addColumn = useMutation({ mutationFn: (name: string) => createColumn(id, name), onSuccess: refresh })
-  const rename = useMutation({ mutationFn: (name: string) => renameBoard(id, name), onSuccess: refresh })
+  const [boardError, setBoardError] = useState<{ boardId: number; msg: string } | null>(null)
+  const actionError = boardError?.boardId === id ? boardError.msg : null
+  const onActionError = (e: unknown) => setBoardError({ boardId: id, msg: errorMessage(e) })
+
+  const addColumn = useMutation({
+    mutationFn: (name: string) => createColumn(id, name),
+    onMutate: () => setBoardError(null),
+    onSuccess: refresh,
+    onError: onActionError,
+  })
+  const rename = useMutation({
+    mutationFn: (name: string) => renameBoard(id, name),
+    onMutate: () => setBoardError(null),
+    onSuccess: refresh,
+    onError: onActionError,
+  })
   const remove = useMutation({
     mutationFn: () => deleteBoard(id),
+    onMutate: () => setBoardError(null),
     onSuccess: () => navigate(board ? `/workspaces/${board.workspace_id}` : '/'),
+    onError: onActionError,
   })
+
+  const doneColumnIds = useMemo(
+    () => new Set((board?.columns ?? []).filter((c) => c.is_done).map((c) => c.id)),
+    [board?.columns],
+  )
 
   // Lọc thẻ (F07). null = không lọc → cho phép kéo-thả
   const filterFn = useMemo(() => {
-    const active = filters.q || filters.assignee || filters.priority || filters.due
-    if (!active) return null
     const q = filters.q.trim().toLowerCase()
+    const active = q || filters.assignee || filters.priority || filters.due
+    if (!active) return null
     return (t: Task) => {
       if (q && !t.title.toLowerCase().includes(q) && !(t.description ?? '').toLowerCase().includes(q)) return false
       if (filters.assignee === 'me' && t.assignee?.id !== me.id) return false
       if (filters.assignee === 'none' && (t.assignee || t.assignee_name)) return false
       if (/^\d+$/.test(filters.assignee) && t.assignee?.id !== Number(filters.assignee)) return false
       if (filters.priority && t.priority !== filters.priority) return false
+      const isDone = doneColumnIds.has(t.column_id)
       const ds = dueState(t.due_date)
-      if (filters.due === 'overdue' && ds !== 'overdue') return false
-      if (filters.due === 'soon' && ds !== 'today' && ds !== 'soon') return false
+      if (filters.due === 'overdue' && (isDone || ds !== 'overdue')) return false
+      if (filters.due === 'soon' && (isDone || (ds !== 'today' && ds !== 'soon'))) return false
       if (filters.due === 'none' && t.due_date) return false
       return true
     }
-  }, [filters, me.id])
+  }, [filters, me.id, doneColumnIds])
 
   if (isLoading) return <Spinner />
   if (error || !board) return <p className="p-8 text-center text-rose-600">{errorMessage(error, 'Không tìm thấy bảng')}</p>
@@ -80,7 +102,8 @@ export default function BoardPage() {
           </span>
           <div className="ml-auto flex gap-1">
             <button
-              className="rounded-lg px-2 py-1 text-sm text-slate-600 hover:bg-slate-100"
+              className="rounded-lg px-2 py-1 text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+              disabled={rename.isPending}
               onClick={() => {
                 const name = prompt('Tên bảng', board.name)
                 if (name?.trim()) rename.mutate(name.trim())
@@ -89,7 +112,8 @@ export default function BoardPage() {
               Đổi tên
             </button>
             <button
-              className="rounded-lg px-2 py-1 text-sm text-rose-600 hover:bg-rose-50"
+              className="rounded-lg px-2 py-1 text-sm text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+              disabled={remove.isPending}
               onClick={() => confirm(`Xóa bảng “${board.name}” và toàn bộ thẻ?`) && remove.mutate()}
             >
               Xóa bảng
@@ -145,6 +169,11 @@ export default function BoardPage() {
             </>
           )}
         </div>
+        {actionError && (
+          <div className="mt-2">
+            <ErrorText>{actionError}</ErrorText>
+          </div>
+        )}
       </div>
 
       {/* Vùng bảng: cuộn ngang khi nhiều cột */}
@@ -154,7 +183,8 @@ export default function BoardPage() {
         <div className="flex items-start gap-3">
           <KanbanBoard board={board} filterFn={filterFn} onOpenTask={openTask} />
           <button
-            className="w-64 shrink-0 rounded-xl border-2 border-dashed border-slate-300 px-3 py-3 text-left text-sm text-slate-500 hover:border-brand-300 hover:text-brand-600"
+            className="w-64 shrink-0 rounded-xl border-2 border-dashed border-slate-300 px-3 py-3 text-left text-sm text-slate-500 hover:border-brand-300 hover:text-brand-600 disabled:opacity-50"
+            disabled={addColumn.isPending}
             onClick={() => {
               const name = prompt('Tên cột mới')
               if (name?.trim()) addColumn.mutate(name.trim())

@@ -53,8 +53,10 @@ def _iter_pcm_blocks(path: Path, block_samples: int = BLOCK_SAMPLES):
     import av
     import numpy as np
 
+    from app.ai.audio_safe import safe_open_audio
+
     av_errors = _av_errors(av)
-    with av.open(str(path)) as container:
+    with safe_open_audio(path) as container:
         stream = next((s for s in container.streams if s.type == "audio"), None)
         if stream is None:
             return

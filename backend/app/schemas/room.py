@@ -32,6 +32,7 @@ class RoomOut(ORMModel):
 class RoomJoinOut(BaseModel):
     room: RoomOut
     token: str  # vé LiveKit
+    livekit_url: str | None = None  # None = đi qua cùng địa chỉ web (LAN); có giá trị = kết nối thẳng LiveKit Cloud
     joined_workspace: bool = False  # vừa được tự thêm vào nhóm nhờ link phòng
 
 
