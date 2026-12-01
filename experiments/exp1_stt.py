@@ -25,6 +25,8 @@ Hỗ trợ 2 backend mô hình (truyền trong `--models`):
   - `small`, `medium`, `large-v3-turbo`, `large-v3` hoặc `fw:<repo_hoặc_thư_mục_ct2>`:
       Chạy bằng `faster-whisper` (CTranslate2, int8_float16 trên GPU).
       VD: `fw:kiendt/PhoWhisper-large-ct2` hoặc thư mục PhoWhisper đã chuyển sang CTranslate2.
+  - `el:scribe_v3` (ElevenLabs) hoặc `gemini:gemini-3.5-transcribe` (Google): dịch vụ đám mây, khóa API lấy
+      từ backend/.env, âm thanh được gửi ra ngoài, tính phí theo phút (bổ sung 01/12/2026).
   - `hf:vinai/PhoWhisper-small`, `hf:vinai/PhoWhisper-medium`:
       Chạy trực tiếp mô hình HuggingFace `transformers` (cần `transformers` + torch BẢN CUDA; xem README).
       Với `--device cuda/auto` mà torch không thấy GPU → mô hình đó báo lỗi và bị bỏ qua (không âm thầm
@@ -134,7 +136,51 @@ def parse_model_spec(spec: str) -> tuple[str, str]:
             return "fw", rest
         if backend in ("hf", "transformers"):
             return "hf", rest
+        if backend in ("el", "elevenlabs"):
+            return "elevenlabs", rest or "scribe_v3"
+        if backend == "gemini":
+            return "gemini", rest or "gemini-3.5-transcribe"
     return "fw", spec
+
+
+class _CloudRunner:
+    """Bộ nhận dạng trên đám mây (ElevenLabs Scribe / Gemini Transcribe) — gọi THẲNG, không bọc dự phòng
+    Whisper, để số liệu là của đúng dịch vụ đó. Khóa API lấy từ backend/.env. Âm thanh được gửi ra ngoài."""
+
+    def __init__(self, backend: str, model_id: str) -> None:
+        from app.core.config import get_settings
+
+        s = get_settings()
+        if backend == "elevenlabs":
+            from app.ai.stt.elevenlabs_provider import ElevenLabsProvider
+
+            self.provider: Any = ElevenLabsProvider(s.ELEVENLABS_API_KEY, model_id, s.STT_CLOUD_TIMEOUT_SEC, use_keyterms=True)
+            self.supports_hotwords = True  # tên thành viên → keyterms
+        else:
+            from app.ai.stt.gemini_provider import GeminiTranscribeProvider
+
+            self.provider = GeminiTranscribeProvider(s.GEMINI_API_KEY, model_id, s.GEMINI_STT_CHUNK_SEC, s.STT_CLOUD_TIMEOUT_SEC)
+            self.supports_hotwords = False  # Gemini không nhận từ khóa khi xin mốc thời gian
+        self.name = self.provider.name
+        self.device = "cloud"
+        self.pipeline_note = "dịch vụ đám mây, gửi nguyên file, mốc thời gian từng chữ"
+
+    def warmup(self) -> None:
+        pass
+
+    def transcribe(self, audio_path: str, language: str = "vi", initial_prompt: str | None = None, hotwords: str | None = None) -> dict[str, Any]:
+        res = self.provider.transcribe(audio_path, language=language, initial_prompt=initial_prompt, hotwords=hotwords)
+        return {
+            "text": res.text,
+            "segments": [{"start": x.start, "end": x.end, "text": x.text} for x in res.segments],
+            "duration_sec": res.duration_sec,
+            "processing_sec": res.processing_sec,
+            "dropped": [],
+            "prompt_echo": False,
+        }
+
+    def close(self) -> None:
+        pass
 
 
 class _HFWhisperRunner:
@@ -381,6 +427,8 @@ def evaluate_model_config(
         t_load = time.perf_counter()
         if backend == "fw":
             runner: Any = _FasterWhisperRunner(model_id, device, compute_type, model_dir)
+        elif backend in ("elevenlabs", "gemini"):
+            runner = _CloudRunner(backend, model_id)
         else:
             runner = _HFWhisperRunner(model_id, device, cache_dir=model_dir)
         runner.warmup()

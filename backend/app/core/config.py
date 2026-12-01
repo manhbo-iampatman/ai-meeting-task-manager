@@ -28,11 +28,26 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "uploads"
 
     # --- AI ---
-    STT_PROVIDER: Literal["local", "groq"] = "local"
+    # Bộ chuyển giọng nói → văn bản (kiểu "cắm-rút": đổi bộ = đổi 1 dòng trong .env):
+    #   local      = Whisper chạy trên máy (GPU), miễn phí, không gửi âm thanh ra ngoài
+    #   elevenlabs = ElevenLabs Scribe (đám mây, trả phí theo phút)
+    #   gemini     = Google Gemini Transcribe (đám mây, trả phí theo phút)
+    STT_PROVIDER: Literal["local", "elevenlabs", "gemini"] = "local"
     WHISPER_MODEL: str = "large-v3"
     WHISPER_DEVICE: Literal["cuda", "cpu", "auto"] = "cuda"
     WHISPER_COMPUTE_TYPE: str = "int8_float16"
     WHISPER_MODEL_DIR: str = "models_cache"
+    # Bộ đám mây lỗi (mất mạng, quá tải, hết tiền...) → tự chạy Whisper trên máy thay thế
+    STT_FALLBACK_LOCAL: bool = True
+    # Gửi tên + biệt danh thành viên làm "từ khóa gợi ý" (ElevenLabs; tốn thêm ~20% phí)
+    STT_KEYTERMS: bool = True
+    # Chờ dịch vụ đám mây tối đa bao lâu cho MỘT file / một đoạn (giây)
+    STT_CLOUD_TIMEOUT_SEC: int = 900
+    ELEVENLABS_API_KEY: str = ""
+    ELEVENLABS_STT_MODEL: str = "scribe_v3"
+    GEMINI_STT_MODEL: str = "gemini-3.5-transcribe"
+    # Gemini chỉ nhận tối đa 30 phút/lần khi xin mốc thời gian từng chữ → họp dài hơn thì cắt đoạn
+    GEMINI_STT_CHUNK_SEC: int = 1200
 
     LLM_PROVIDER: Literal["gemini", "ollama"] = "gemini"
     GEMINI_API_KEY: str = ""

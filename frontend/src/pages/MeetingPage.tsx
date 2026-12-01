@@ -22,11 +22,34 @@ import SummaryView from '../components/meeting/SummaryView'
 import TranscriptView from '../components/meeting/TranscriptView'
 import { Button, ErrorText, Spinner } from '../components/ui'
 import { useWorkspaceSocket } from '../hooks/useWorkspaceSocket'
+import { describeSttModel } from '../lib/sttModel'
 import { copyText, errorMessage, formatBytes, formatClock, formatDate, formatDateTime } from '../lib/utils'
 
 const PROCESSING = new Set(['queued', 'transcribing', 'summarizing'])
 
 /** Các bước xử lý — hiển thị dạng "đường đi" để người dùng biết hệ thống đang ở đâu. */
+/** Dòng "Nhận dạng giọng nói" trong thẻ thông tin cuộc họp; báo rõ khi phải dùng Whisper dự phòng. */
+function SttModelRow({ raw }: { raw: string }) {
+  const info = describeSttModel(raw)
+  return (
+    <>
+      <div className="flex justify-between gap-2">
+        <dt className="shrink-0">Nhận dạng</dt>
+        <dd className="truncate text-right" title={raw}>
+          {info.label}
+          {info.where && <span className="text-slate-400"> · {info.where}</span>}
+        </dd>
+      </div>
+      {info.fallbackFrom && (
+        <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+          {info.fallbackFrom} bị lỗi lúc xử lý (mất mạng, quá tải hoặc hết hạn mức) nên đã dùng Whisper trên máy
+          làm dự phòng — bản ghi có thể kém chính xác hơn.
+        </p>
+      )}
+    </>
+  )
+}
+
 function Pipeline({ m }: { m: MeetingDetail }) {
   const [waitedStatus, setWaitedStatus] = useState<string | null>(null)
   const waitedLong = waitedStatus === m.status
@@ -419,12 +442,7 @@ export default function MeetingPage() {
                   </dd>
                 </div>
               )}
-              {tr?.stt_model && (
-                <div className="flex justify-between gap-2">
-                  <dt>Mô hình</dt>
-                  <dd className="truncate text-right">{tr.stt_model}</dd>
-                </div>
-              )}
+              {tr?.stt_model && <SttModelRow raw={tr.stt_model} />}
               {tr?.edited && (
                 <div className="flex justify-between gap-2">
                   <dt>Chỉnh sửa</dt>
