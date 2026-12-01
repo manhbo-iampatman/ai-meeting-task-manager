@@ -285,6 +285,40 @@ File webm do trình duyệt ghi **không có thông tin độ dài** (ghi theo l
 - Trang nhóm tự đổi trạng thái "Đang chuyển giọng nói" sang "Đã có bản ghi" mà **không cần tải lại**.
 - Trình phát audio phát được, tua được.
 
+## 9. Bộ nhận dạng "cắm-rút": Whisper trên máy / ElevenLabs / Gemini (01/12/2026)
+
+**Vì sao thêm:** thử bằng giọng thật của người làm khóa luận (tự đọc 4 kịch bản, ghi âm điện thoại, 498 từ), Whisper `large-v3` trên máy sai **24,9%** số từ: nhầm dấu thanh ("tiến độ" → "tiền đồ"), hỏng gần hết thuật ngữ tiếng Anh (Kanban, FastAPI, merge), và ở cuối một file còn **bịa câu "Hãy subscribe cho kênh…"** thay cho câu thật. Các dịch vụ đám mây trên cùng 4 file:
+
+| Bộ nhận dạng | Sai (WER) | Mỗi file | Giá (công bố) |
+|---|---|---|---|
+| Whisper `large-v3` trên máy (không gợi ý tên) | 24,9% | 8–16 giây | 0đ, không gửi âm thanh ra ngoài |
+| Google `gemini-3.5-transcribe` | 8,6% | 6–13 giây | ~$0,005/phút |
+| ElevenLabs `scribe_v2` | 10,8% | 4–5 giây | — |
+| **ElevenLabs `scribe_v3`** | **8,4%** | 3–6 giây | ~$0,20/giờ, +20% khi gửi từ khóa |
+
+Phần lớn lỗi còn lại của Gemini và ElevenLabs **trùng nhau** — đó là chỗ người đọc lệch kịch bản (bản ghi thật còn thấy cả "em làm— em đã làm— ơ"), nên lỗi thật thấp hơn bảng. Mẫu còn nhỏ (1 người, đọc theo kịch bản) → số liệu chính thức để ở TN1, Chương 4.
+
+**Cách làm — mẫu thiết kế Strategy** (đã có sẵn từ GĐ3: mọi chỗ chỉ gọi `get_stt_provider().transcribe(...)`):
+
+| Phần | File |
+|---|---|
+| Chọn bộ bằng 1 dòng `STT_PROVIDER` = `local` / `elevenlabs` / `gemini` trong `backend/.env` (đang dùng `elevenlabs`) | `app/core/config.py`, `app/ai/stt/__init__.py` |
+| ElevenLabs: gửi nguyên file, xin mốc thời gian **từng chữ**, tắt nhãn "(cười)/[sniffing]", gửi **tên + biệt danh thành viên làm từ khóa** (`keyterms`) | `app/ai/stt/elevenlabs_provider.py` |
+| Gemini: gọi API `interactions` (v1beta), mốc thời gian từng chữ, **không** gửi được từ khóa (Google từ chối nếu dùng chung với mốc thời gian); họp > 20 phút cắt thành đoạn rồi dời mốc thời gian; xóa file trên Google ngay sau khi xong | `app/ai/stt/gemini_provider.py` |
+| Ghép chữ → câu (dấu kết câu / ngừng ≥ 0,8 giây / câu > 15 giây), lọc từ khóa hợp lệ | `app/ai/stt/cloud_common.py` |
+| **Dự phòng:** bộ đám mây lỗi (mất mạng, sai khóa, hết tiền, quá tải) → tự chạy Whisper trên máy. Whisper chỉ được nạp vào GPU khi thật sự phải dự phòng. Bản ghi ghi rõ `faster-whisper/large-v3 (dự phòng: elevenlabs/scribe_v3 lỗi)` | `app/ai/stt/fallback.py` |
+| Trang cuộc họp: dòng **"Nhận dạng: ElevenLabs Scribe v3 · đám mây"**; dùng dự phòng thì hiện khung vàng cảnh báo | `frontend/src/lib/sttModel.ts`, `pages/MeetingPage.tsx` |
+
+Online Meeting không phải sửa gì: ghi âm từng người vẫn đi qua cùng cổng, nên câu vẫn có mốc thời gian, vẫn đặt lên trục thời gian chung và đo âm lượng để lọc tiếng vọng.
+
+**Đánh đổi (nói thật khi bảo vệ):**
+- **Âm thanh rời khỏi máy** của nhóm, gửi sang ElevenLabs / Google → phải nói rõ với người tham gia; muốn giữ bí mật hoàn toàn thì đổi `STT_PROVIDER=local`.
+- **Tốn tiền theo phút.** Online Meeting ghi riêng từng người, mỗi file dài bằng cả buổi (kể cả lúc tắt mic) → họp 6 người × 60 phút ≈ 6 giờ âm thanh ≈ $1,2–1,5 (ElevenLabs). Có thể giảm bằng cách cắt đoạn im lặng trước khi gửi (chưa làm).
+- **Cần Internet.** Không có mạng thì tự rơi về Whisper — vẫn chạy, chỉ kém chính xác hơn.
+- Gemini Transcribe đang là bản **Preview** → Google còn có thể đổi cách gọi; khi đó chỉ sửa 1 file.
+
+**Kiểm chứng (01/12/2026):** 12 test mới (`tests/test_stt_cloud.py`: ghép câu, lọc từ khóa, giả lập ElevenLabs / Google, thử lại khi từ khóa bị từ chối, dự phòng Whisper, chọn bộ theo cấu hình) — toàn bộ 396 test đạt. Chạy thật: tải file 67 giây lên MeetFlow → 10 giây sau có bản ghi ElevenLabs kèm mốc thời gian; cố tình dùng khóa sai → tự chuyển Whisper, trang cuộc họp hiện cảnh báo; nhận dạng 3 track Online Meeting của phòng thử 20/11 qua ElevenLabs (không lưu).
+
 ---
 
 ## Tự kiểm tra
@@ -298,5 +332,7 @@ File webm do trình duyệt ghi **không có thông tin độ dài** (ghi theo l
 7. Vì sao cho người dùng sửa bản ghi trước khi tóm tắt?
 8. Nếu worker đang chạy mà người dùng xóa cuộc họp thì sao?
 9. "Ảo giác" của Whisper là gì, vì sao xảy ra? Hệ thống chặn bằng mấy lớp?
+10. Đổi từ Whisper sang ElevenLabs phải sửa những chỗ nào? Vì sao chỉ cần đổi 1 dòng cấu hình (mẫu Strategy)? Dịch vụ đám mây lỗi thì sao?
+11. Vì sao với ElevenLabs gửi được tên thành viên làm từ khóa mà với Gemini thì không? Đánh đổi khi dùng nhận dạng trên đám mây là gì?
 10. Ghi âm trực tiếp mà mất mạng hoặc lỡ đóng tab thì có mất bản ghi không? IndexedDB giúp gì?
 11. Vì sao file webm từ trình duyệt không tua được, và hệ thống sửa thế nào?

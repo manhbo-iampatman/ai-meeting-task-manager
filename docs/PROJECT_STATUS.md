@@ -1,6 +1,6 @@
 # Trạng thái dự án: MeetFlow (khóa luận)
 
-Cập nhật lần cuối: 2026-11-23
+Cập nhật lần cuối: 2026-12-01
 
 > **Cách dùng file này:** đây là "sổ theo dõi" của dự án — đọc ĐẦU TIÊN mỗi khi bắt đầu làm việc, cập nhật CUỐI mỗi lượt có thay đổi (việc đã xong, việc tiếp theo, quyết định mới). Chi tiết kỹ thuật vẫn nằm ở các file khác, ở đây chỉ ghi ngắn và trỏ tới.
 
@@ -41,7 +41,7 @@ Cập nhật lần cuối: 2026-11-23
 | 5 | Thiết lập dự án | ĐÃ HOÀN THÀNH | README, .gitignore, backend/.env.example, scripts (`setup_lan.py`, `setup_web.py`, `start_web.bat`, `stop_web.bat`), lint frontend (oxlint). Thiếu lint backend (ruff) |
 | 6 | Lập trình | ĐANG THỰC HIỆN | Còn F19, F22–F25 (chờ chốt) |
 | 7 | Bảo mật | ĐANG THỰC HIỆN | KE_HOACH mục 18; xác thực chéo `aud` + `email_verified` cho Google OAuth2 (22/11); còn tồn tại ở "Vấn đề đang mở" |
-| 8 | Kiểm thử | ĐANG THỰC HIỆN | 213 test tự động đạt (23/11); thử điện thoại thật Phương án B (22/11); người làm khóa luận đã dùng thử qua Internet & Google Login (22/11). Chưa có TEST_REPORT |
+| 8 | Kiểm thử | ĐANG THỰC HIỆN | 396 test tự động đạt (01/12); trước đó 213 test (23/11); thử điện thoại thật Phương án B (22/11); người làm khóa luận đã dùng thử qua Internet & Google Login (22/11). Chưa có TEST_REPORT |
 | 9 | Triển khai | ĐANG THỰC HIỆN (phục vụ test/demo) | Chạy được cả trong LAN (`setup_lan.py`) và mở qua Internet bằng Ngrok domain cố định + LiveKit Cloud miễn phí + đóng gói `vite preview` (`setup_web.py`, `start_web.bat`); đưa hẳn backend lên cloud 24/7 là tùy chọn |
 | 10 | Bảo trì | Không áp dụng | Sản phẩm khóa luận |
 
@@ -52,7 +52,7 @@ Mức xác minh: **Đã viết** < **Đã build** < **Đã chạy thử** < **Đ
 | Mã | Tính năng | Trạng thái | Mức xác minh |
 |---|---|---|---|
 | F01–F08 | Tài khoản (Email/Mật khẩu + Google Login), đổi họ tên hiển thị, nhóm (mời link + mời email chờ Chấp nhận/Từ chối), bảng Kanban kéo-thả realtime, lọc, thông báo | ✅ | Đã kiểm thử; đã dùng thử (sửa quyền kéo thẻ 18/11; thêm Google Login + mời email chờ xác nhận 22/11) |
-| F09–F12 | Tải / ghi âm, chuyển giọng nói (Whisper `large-v3` + tiền xử lý âm thanh trong RAM), nghe lại, sửa bản ghi & nút thủ công `✨ Sửa lỗi chính tả bằng AI` | ✅ | Đã kiểm thử (nâng cấp `large-v3`, tiền xử lý âm thanh trong RAM bảo toàn file gốc, nút sửa chính tả AI `gemini-3.5-flash-lite` tách biệt pipeline Chương 4 — 23/11); đã dùng thử |
+| F09–F12 | Tải / ghi âm, chuyển giọng nói — **bộ nhận dạng cắm-rút (01/12): mặc định ElevenLabs Scribe v3 (đám mây, gửi kèm tên thành viên), lựa chọn Gemini Transcribe, dự phòng Whisper `large-v3` trên máy** — nghe lại, sửa bản ghi & nút thủ công `✨ Sửa lỗi chính tả bằng AI` | ✅ | Đã kiểm thử (nâng cấp `large-v3`, tiền xử lý âm thanh trong RAM bảo toàn file gốc, nút sửa chính tả AI `gemini-3.5-flash-lite` tách biệt pipeline Chương 4 — 23/11; ElevenLabs + dự phòng Whisper: 12 test mới, chạy thật tải file + khóa sai → dự phòng, 3 track Online Meeting — 01/12); đã dùng thử |
 | F13–F16 | Tóm tắt, trích việc, ghép tên, chuẩn hóa ngày (Gemini + mô hình dự phòng) | ✅ | Đã kiểm thử; đã dùng thử |
 | F17, F18 | Màn hình duyệt, đẩy lên bảng; truy vết thẻ ↔ cuộc họp | ✅ (F18: phần truy vết) | Đã kiểm thử; đã dùng thử |
 | F19 | Xuất biên bản PDF / Word | Chưa làm (hoãn từ 17/11) | — |
@@ -84,23 +84,30 @@ Mức xác minh: **Đã viết** < **Đã build** < **Đã chạy thử** < **Đ
 - 22/11 — Thêm Đăng nhập bằng Google song song với Email/Mật khẩu (dùng nút gốc của MeetFlow + `initTokenClient` để không lỗi giao diện tối và di động, tự lấy ảnh đại diện Gmail, gộp tài khoản trùng email, cho đổi Họ tên hiển thị ở thanh trên cùng); đổi "Thêm bằng email" thành gửi lời mời qua Thông báo để người được mời bấm Chấp nhận / Từ chối rồi mới vào nhóm.
 - 23/11 — Nâng cấp chất lượng nhận dạng & độ ổn định họp qua Internet: chuyển mặc định sang Whisper `large-v3` (`int8_float16` trên RTX 3050 4GB, tự động nhả VRAM trước khi gọi Ollama, bổ sung `large-v3` vào `exp1_stt.py`, lọc handle tiếng Anh khỏi `hotwords` và gọt từ lặp liên tiếp ≥ 3 lần); tiền xử lý âm thanh trực tiếp trong RAM (`audio_preprocess.py`: cắt ù trầm ~80 Hz, cổng nhiễu + AGC + nén mềm, bù dải cao cho mic đục) bảo toàn 100% file gốc trên đĩa cho bộ lọc tiếng vọng; giữ kết nối HTTP/TLS bền vững tới LiveKit Cloud + đóng gói `vite preview --mode web` trong `start_web.bat` giảm >95% số request qua Ngrok Free; mở khóa đồng bộ `AudioContext` khi chạm trên điện thoại + tăng khúc ghi âm lên 5s ở `64 kbps` + nút gạt `Khử ồn mạnh`; bổ sung nút thủ công `✨ Sửa lỗi chính tả bằng AI` (`gemini-3.5-flash-lite`, giữ nguyên 100% người nói và mốc thời gian, tách biệt hoàn toàn với pipeline chấm điểm Chương 4).
 
+- 01/12 — **Bộ nhận dạng giọng nói "cắm-rút"** (người làm khóa luận: "không cố định ở model free mà trải nghiệm hơi tệ"): chọn bằng `STT_PROVIDER` trong `backend/.env` (cấu hình chung); **mặc định ElevenLabs Scribe v3** (10.000 credit miễn phí, rẻ hơn Gemini ~30%, gửi tên thành viên làm từ khóa); Gemini Transcribe là lựa chọn thứ hai; **đám mây lỗi → tự chạy Whisper trên máy**, trang cuộc họp hiện cảnh báo → KE_HOACH mục 19; GIAI_THICH_GIAI_DOAN_3 mục 9.
+
 ## Việc tiếp theo
 
 1. **(Bạn)** Bật `start_web.bat` (hoặc chế độ LAN) để thử GĐ6 trên thiết bị thật với nhóm bạn: nói bằng mic thật; một người nghe loa ngoài (tiếng vọng); tắt Wi-Fi/4G giữa buổi rồi bật lại (rớt mạng).
-2. Chốt F19, F22–F25 và sửa khớp việc bỏ PhoWhisper trong tài liệu → làm hoặc ghi "ngoài phạm vi".
-3. GĐ7: thu 10–20 cuộc họp thật (3–15 phút), gán nhãn mù theo `experiments/README.md` mục 2.1; cài Ollama và chạy Qwen thật.
-4. GĐ1 cho báo cáo (Chương 3): use case, ERD, sơ đồ tuần tự "ghi âm → công việc", wireframe — vẽ từ code đang có.
-5. GĐ8: các điểm bảo mật còn tồn tại (bên dưới); viết báo cáo kiểm thử (`TEST_REPORT`).
-6. GĐ9: viết báo cáo, slide, luyện câu hỏi hội đồng.
+2. **(Bạn)** Báo giảng viên hướng dẫn việc chuyển nhận dạng giọng nói sang dịch vụ đám mây (đề cương chỉ ghi so sánh các cỡ Whisper); xem trang Usage của ElevenLabs để biết 10.000 credit đủ bao nhiêu phút.
+3. Chốt F19, F22–F25 và sửa khớp việc bỏ PhoWhisper trong tài liệu → làm hoặc ghi "ngoài phạm vi".
+4. GĐ7: thu 10–20 cuộc họp thật (3–15 phút), gán nhãn mù theo `experiments/README.md` mục 2.1; cài Ollama và chạy Qwen thật.
+5. GĐ1 cho báo cáo (Chương 3): use case, ERD, sơ đồ tuần tự "ghi âm → công việc", wireframe — vẽ từ code đang có.
+6. GĐ8: các điểm bảo mật còn tồn tại (bên dưới); viết báo cáo kiểm thử (`TEST_REPORT`).
+7. GĐ9: viết báo cáo, slide, luyện câu hỏi hội đồng.
 
 ## Rủi ro / vấn đề đang mở
 
 - **Chưa commit (kiểm tra 30/11):** toàn bộ thay đổi từ 22–23/11 (86 file sửa + 26 file mới: Google Login, chế độ Internet, Whisper `large-v3`, nhiều bản sửa lỗi và test) chưa vào git; commit gần nhất vẫn là 97907f2 (20/11) → nên commit trước khi triển khai hay sửa tiếp.
 - **Vercel (hỏi 30/11):** chỉ phần giao diện (frontend) lên Vercel được; backend + worker AI (GPU) + PostgreSQL + Redis vẫn phải chạy trên laptop qua Ngrok → chờ người làm khóa luận chọn phương án.
+- **Thử `gemini-3.5-transcribe` (01/12, bản Preview, gọi qua API `interactions` v1beta):** trên cuộc họp mẫu 85 giây (giọng máy đọc), sau khi quy đổi số ↔ chữ: Gemini sai 2/239 từ (WER 0,84%, ~4–6 giây) so với Whisper `large-v3` trên máy sai 7/239 từ (WER 2,93%, 22 giây gồm nạp mô hình; chạy không kèm gợi ý tên thành viên). Chưa thử giọng người thật; chưa quyết có đưa vào thực nghiệm / hệ thống không (đề cương chỉ ghi so sánh các cỡ Whisper; gửi âm thanh sang Google). Đã soạn 4 kịch bản tự đọc (`experiments/KICH_BAN_TU_DOC.md`, bản chuẩn ở `experiments/data/tu_doc/kbN/reference.txt`).
+- **Thử giọng thật (01/12, người làm khóa luận tự đọc 4 kịch bản, ghi âm điện thoại, 498 từ):** Whisper `large-v3` (không gợi ý tên) sai 124 từ (~25%), gemini-3.5-transcribe sai 43 từ (~9%). Whisper yếu ở thanh điệu ("tiến độ"→"tiền đồ", "xong"→"sống") và thuật ngữ tiếng Anh (Kanban, FastAPI, PostgreSQL, merge); Gemini đúng gần hết thuật ngữ. Một phần lỗi của cả hai là chỗ đọc lệch kịch bản (hai bên cùng "nghe" giống nhau) → số thật thấp hơn một chút. **Phát hiện:** ở cuối `file_1` Whisper sinh câu ảo giác "Hãy subscribe cho kênh…" thay cho câu thật; bộ lọc ảo giác xóa câu bịa nhưng **mất luôn ~13 từ thật** → cần ghi vào Hạn chế / tìm cách xử lý. Kết quả lưu ở `experiments/data/tu_doc/results/` (không đưa lên git). Mẫu nhỏ (1 người, đọc theo kịch bản).
+- **Thêm ElevenLabs Scribe (01/12, cùng 4 file, 498 từ):** `scribe_v3` 8,43% (42 lỗi) ≈ Gemini 8,63% (43); `scribe_v2` 10,84%; Whisper 24,90%. ElevenLabs trả mốc thời gian từng chữ **và vẫn nhận danh sách từ khóa cùng lúc** (Gemini thì không): gợi ý 16 từ (tên thành viên + thuật ngữ) giảm lỗi kb1+kb2 từ 32 → 28 (sửa đúng Vite, FastAPI). Mỗi file 3–6 giây. Giá công bố ~$0,20/giờ (+20% khi dùng từ khóa). Phần lớn lỗi còn lại của Gemini/ElevenLabs trùng nhau → là chỗ đọc lệch kịch bản. → Đã chọn ElevenLabs làm mặc định và làm xong khung cắm-rút (01/12, xem Quyết định).
 - **Dữ liệu thực nghiệm:** cần người thật tham gia họp và tự gõ đáp án → tốn thời gian nhất, nên bắt đầu sớm (nay đã có link Internet để mời nhóm bạn họp từ nhà).
 - **Hạn mức Gemini API:** đã đổi sang API key gói Paid ngày 22/11 (với `gemini-3.5-flash` / `3.5-flash-lite`); vẫn giữ cơ chế lưu đệm kết quả phòng trường hợp chạm giới hạn tốc độ khi chạy TN2–TN4.
 - **So sánh PhoWhisper:** ngày 20/11 bạn nói "thôi ko cần so sánh", và đề cương (21/11) đã bỏ PhoWhisper; nhưng KE_HOACH mục 3, 7 và `experiments/README.md` (TN1) vẫn ghi có → cần sửa cho khớp.
 - **Lịch:** đề cương kết thúc 28/02/2027 (như các bạn cùng lớp), còn KE_HOACH mục 8 vẫn ghi 21/02/2027 → nên sửa KE_HOACH cho khớp đề cương.
 - **Bảo mật còn tồn tại** (KE_HOACH mục 18): token đăng nhập sống 7 ngày, chưa thu hồi được; chưa rà soát pháp lý dữ liệu cá nhân (Nghị định 13/2023/NĐ-CP / Luật Bảo vệ dữ liệu cá nhân, việc gửi bản ghi họp sang Gemini); backend chưa có lint (ruff); thư viện chưa ghim phiên bản; chưa có CI.
 - **Giới hạn của web** (đã ghi vào Hạn chế, GIAI_THICH_GIAI_DOAN_6 mục 11): điện thoại không chia sẻ màn hình được; chuyển sang ứng dụng khác / khóa máy có thể ngừng thu mic; trình duyệt nhúng trong Zalo/Messenger chặn Google OAuth (đã hiện hướng dẫn mở bằng Chrome/Safari); chế độ họp qua Internet vẫn cần laptop máy chủ đang bật.
-- **Dữ liệu thử trong máy:** các nhóm/cuộc họp nháp tạo lúc kiểm tra có thể xóa trước khi quay demo. Tài khoản test nằm trong `experiments/data/fake_mic/tai_khoan_test.txt` (không đưa lên git).
+- **Chi phí nhận dạng trên đám mây:** Online Meeting ghi riêng từng người, mỗi file dài cả buổi (kể cả lúc tắt mic) → 6 người × 60 phút ≈ 6 giờ âm thanh ≈ $1,2–1,5 với ElevenLabs. Chưa cắt đoạn im lặng trước khi gửi. Âm thanh rời khỏi máy → cần báo người tham gia; đặt `STT_PROVIDER=local` nếu muốn giữ hoàn toàn trên máy.
+- **Dữ liệu thử trong máy:** các nhóm/cuộc họp nháp tạo lúc kiểm tra có thể xóa trước khi quay demo (01/12 thêm cuộc họp 21 "[Thử ElevenLabs]" và 22 "[Thử dự phòng Whisper]" trong nhóm "test"). Tài khoản test nằm trong `experiments/data/fake_mic/tai_khoan_test.txt` (không đưa lên git).

@@ -303,7 +303,7 @@ D:\KLTN\DT2\
 | AI bịa đầu việc | Bắt trích dẫn câu gốc (`evidence`), prompt cấm suy diễn, con người duyệt |
 | Gemini hết hạn mức miễn phí | Chuyển sang Ollama hoặc Groq qua biến môi trường |
 | GPU 4GB thiếu VRAM | int8, xử lý tuần tự, dự phòng chạy CPU hoặc Groq |
-| Mất mạng khi bảo vệ | Ollama + Whisper chạy offline, cộng video demo dự phòng |
+| Mất mạng khi bảo vệ | Ollama + Whisper chạy offline (ElevenLabs lỗi thì tự chuyển Whisper, hoặc đặt `STT_PROVIDER=local`), cộng video demo dự phòng |
 | Trễ tiến độ | Làm phần lõi F01–F17 trước; mở rộng E1–E4 chỉ khi còn thời gian |
 
 ---
@@ -470,3 +470,15 @@ Rà soát code theo `CLAUDE.md` (mục 7 – Bảo mật) tìm ra 4 điểm cầ
 | `JWT_SECRET` còn là chuỗi mẫu / quá ngắn mà backend vẫn chạy | **Từ chối khởi động** nếu khóa là giá trị mẫu hoặc ngắn hơn 32 ký tự, kèm lệnh tạo khóa ngẫu nhiên |
 
 **Còn tồn tại (để GĐ8):** token đăng nhập sống 7 ngày, chưa thu hồi được trước hạn; chưa rà soát pháp lý dữ liệu cá nhân (Nghị định 13/2023/NĐ-CP, gửi bản ghi họp sang Gemini); backend chưa có lint (ruff), thư viện chưa ghim phiên bản, chưa có CI.
+
+## 19. Nhận dạng giọng nói trên đám mây (01/12/2026)
+
+Thử bằng giọng thật (tự đọc 4 kịch bản): Whisper `large-v3` trên máy sai 24,9% số từ; ElevenLabs `scribe_v3` 8,4%; Gemini `gemini-3.5-transcribe` 8,6% (chi tiết: `GIAI_THICH_GIAI_DOAN_3.md` mục 9). Quyết định của người làm khóa luận:
+
+| Điểm | Quyết định |
+|---|---|
+| Có cố định một mô hình không | **Không.** Làm khung "cắm-rút": đổi bộ nhận dạng = đổi 1 dòng `STT_PROVIDER`; sau này tìm được mô hình tốt hơn thì thêm 1 "phích cắm" |
+| Chọn bộ ở đâu | **Cấu hình chung** trong `backend/.env` (không chọn trên giao diện) |
+| Mặc định | **ElevenLabs Scribe v3** (đang có 10.000 credit miễn phí; rẻ hơn Gemini ~30%; gửi được tên thành viên làm từ khóa cùng mốc thời gian). Gemini là lựa chọn thứ hai |
+| Dịch vụ đám mây lỗi | **Tự chuyển sang Whisper trên máy**; trang cuộc họp ghi rõ đã dùng dự phòng |
+| Đề cương | Chỉ ghi so sánh các cỡ Whisper → cần báo giảng viên hướng dẫn trước khi đưa dịch vụ đám mây vào TN1 / Chương 4 |
