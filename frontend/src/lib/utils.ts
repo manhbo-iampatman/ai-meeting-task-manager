@@ -13,7 +13,10 @@ export function errorMessage(err: unknown, fallback = 'Đã có lỗi xảy ra')
       if (msg.includes('at least')) return 'Giá trị quá ngắn'
       return msg
     }
-    if (!err.response) return 'Không kết nối được máy chủ'
+    if (!err.response) return 'Không kết nối được máy chủ — kiểm tra mạng rồi thử lại'
+    // Lỗi 5xx không kèm lý do: backend đang tắt nên lớp trung gian (Vite / Ngrok) trả lỗi thay, hoặc backend
+    // lỗi bất ngờ. Trước 02/12 rơi xuống câu chung "Đã có lỗi xảy ra" (người dùng thử thật không biết vì sao)
+    if (err.response.status >= 500) return 'Máy chủ chưa phản hồi được (đang tắt hoặc gặp lỗi) — thử lại sau ít phút'
   }
   return fallback
 }

@@ -88,7 +88,7 @@ File: `backend/app/services/block_service.py` (mới), `models/workspace.py`, `a
 | C3 danh sách chặn | `backend/tests/test_member_block.py` — 10 test + 12 test cũ `test_security_room_revocation.py` | ✅ đạt |
 | Migration | Chạy `alembic upgrade head` trên CSDL dev → có cột `blocked_user_ids` mặc định `{}` | ✅ |
 | C1 micro | Trình duyệt thử đang chặn mic + camera: màn hình chờ, dải báo trong phòng, dấu "!", bấm Bật mic / Bật camera mở đúng hộp hướng dẫn, ô thu nhỏ; không lỗi console. Phòng thử kết thúc không ghi âm → không tạo cuộc họp | ✅ đã chạy thử |
-| C1 — chưa thử được | Dải báo màu vàng khi phòng **đang ghi âm** (không bật ghi âm để tránh tạo cuộc họp rác); thông báo khi **cho phép lại** giữa buổi (trình duyệt thử không đổi quyền được); trường hợp **hệ điều hành chặn**; điện thoại thật | ⏳ cần thử tay |
+| C1 — người dùng thử tay 02/12 | **A1** dải vàng khi phòng đang ghi âm mà mic bị chặn ✅ · **A2** cho phép lại giữa buổi (chỉ báo, không tự bật mic) ✅ · **A3** Windows chặn micro → báo đúng ✅ · **A4** điện thoại Android + Chrome: câu hướng dẫn cũ "bấm 🔒 / ⓘ" không khớp vì Chrome Android bản mới thay 🔒 bằng biểu tượng hai thanh trượt và thanh địa chỉ tự ẩn khi cuộn → đã sửa hướng dẫn (vuốt xuống cho hiện thanh địa chỉ, biểu tượng hai thanh trượt, hoặc đường vào từ menu ⋮ → Cài đặt → Cài đặt trang web → Micrô), kiểm tra bằng giả lập Android; người dùng thử lại trên điện thoại thật sau khi build lại: được | A1–A4 ✅ |
 
 ## D. Đã sửa (02/12/2026)
 
@@ -150,5 +150,7 @@ Người dùng chọn (02/12): B6 xóa ghi âm + báo một lần; B9 tự tính
 | B11 trên giao diện | Trang /status: Worker AI "Lỗi — chưa chạy, chạy python -m app.workers.worker"; LiveKit "Hoạt động · 0 phòng" | ✅ đã chạy thử |
 | B7 trên giao diện | Lan (thành viên thường ở nhóm "test") không thấy "Xóa bảng"; Lan là trưởng nhóm thử thì thấy | ✅ đã chạy thử |
 | Toàn bộ backend | `pytest` (sau khi chạy /simplify làm gọn code) | ✅ 438/438 đạt |
-| Chưa thử được | B6 (cần bị xóa khỏi nhóm đúng lúc đang gửi ghi âm), B8 (cần làm máy chủ lỗi), B10 (cần nhóm không có bảng + đã tóm tắt) — đã kiểm tra bằng đọc code + `tsc` | ⏳ |
+| Người dùng thử tay 02/12 | **B8**: tắt backend rồi gửi bình luận → chữ đỏ ngay dưới ô bình luận ✅ (lúc thử câu báo còn chung chung "Đã có lỗi xảy ra" vì Vite / Ngrok trả lỗi 5xx thay cho backend đã tắt → đã sửa `errorMessage`: lỗi 5xx không kèm lý do giờ báo "Máy chủ chưa phản hồi được (đang tắt hoặc gặp lỗi) — thử lại sau ít phút"; lỗi có lý do cụ thể vẫn giữ nguyên); bật lại backend thì gửi được ✅. **C3**: Lan bị xóa khỏi nhóm thử → mở lại link phòng: "…không vào được phòng họp. Hãy nhờ trưởng nhóm mời lại bằng email" ✅; mở lại link mời: "…không vào lại được bằng link mời…" ✅; trưởng nhóm mời lại bằng email → Lan nhận lời mời Chấp nhận / Từ chối ✅ | ✅ |
+| Còn chờ xác nhận | B6: thẻ báo "phần ghi âm còn lại không gửi được" ở máy Lan ngay lúc bị xóa khi đang ghi âm, và không còn hộp "Rời trang?"; bấm Chấp nhận lời mời rồi vào lại nhóm / phòng được | ⏳ |
+| B10 — người dùng thử tay 02/12 | Nhóm "Thử" xóa bảng, cuộc họp dán văn bản → Tóm tắt ra 5 đầu việc → hiện dòng nhắc "Nhóm chưa có bảng công việc nào nên chưa đẩy được. Tạo bảng ở trang nhóm…", nút "Đẩy 5 việc lên bảng" bị khóa | ✅ |
 

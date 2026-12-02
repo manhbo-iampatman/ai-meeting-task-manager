@@ -70,10 +70,13 @@ export function deviceHelpSteps(device: 'micro' | 'camera', platform: DevicePlat
     ]
   }
   if (platform === 'android') {
+    // Chrome Android bản mới không còn 🔒: chỗ đó là biểu tượng "hai thanh trượt" (thông tin trang), và thanh
+    // địa chỉ tự ẩn khi cuộn → chỉ thêm đường vào từ menu ⋮, luôn có (người dùng thử thật 02/12 không tìm thấy 🔒)
+    const setting = device === 'micro' ? 'Micrô' : 'Máy ảnh'
     return [
-      'Bấm biểu tượng 🔒 (hoặc ⓘ) ở bên trái thanh địa chỉ Chrome.',
-      'Chọn "Quyền" (hoặc "Cài đặt trang web").',
-      `Bật ${name} sang "Cho phép".`,
+      'Vuốt trang xuống một chút cho hiện thanh địa chỉ, rồi bấm biểu tượng ngay bên trái địa chỉ trang (hình hai thanh trượt, 🔒 hoặc ⓘ).',
+      `Ở mục "Quyền", bật ${setting} (hoặc chọn ${setting} → "Cho phép").`,
+      `Không thấy biểu tượng đó: bấm ⋮ ở góc trên bên phải Chrome → Cài đặt → Cài đặt trang web → ${setting} → chọn trang MeetFlow trong mục "Bị chặn" → "Cho phép".`,
       'Bấm "Tải lại trang" bên dưới.',
     ]
   }
