@@ -31,12 +31,30 @@ class DueResult:
 WEEKDAY_WORDS = {"hai": 0, "ba": 1, "tư": 2, "năm": 3, "sáu": 4, "bảy": 5, "bẩy": 5}
 UNITS = {"một": 1, "mốt": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "lăm": 5, "nhăm": 5,
          "sáu": 6, "bảy": 7, "bẩy": 7, "tám": 8, "chín": 9}
+TENS_SHORTHAND = {"hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7, "bẩy": 7, "tám": 8, "chín": 9}
 MONTH_WORDS = {"giêng": 1, "chạp": 12}
 
 NEXT = r"(?:sau|tới|tiếp theo)"
 
+_CLOCK_DOT_RE = re.compile(
+    r"(\b(?:ngày|mùng|mồng)\s+\d{1,2}\.\d{1,2}\b)"
+    r"|(?<!\d)(?<!\d\.)\b(?:vào\s+)?lúc\s+(?:[01]?\d|2[0-3])\.[0-5]\d(?!\d|\.\d)"
+    r"|(?<!\d)(?<!\d\.)\b(?:[01]?\d|2[0-3])\.[0-5]\d(?!\d|\.\d)"
+    r"(?=\s*(?:(?:h|giờ|am|pm|sáng|trưa|chiều|tối|đêm|khuya|mai|cn|t[2-7])\b"
+    r"|hôm\s+nay\b|ngày\s+(?:mai|kia|mốt)\b"
+    r"|thứ\s+(?:hai|ba|tư|năm|sáu|bảy|bẩy|[2-7])\b|chủ\s*nhật\b))"
+)
+_DURATION_RANGE_AFTER = re.compile(
+    r"^\s*(?:ngày|hôm|tuần|tháng|năm|giờ|tiếng|phút|giây)\b(?!\s*(?:mai|kia|mốt|này))"
+)
+
 
 # ---------- Bước 1: chuẩn hóa chuỗi ----------
+
+
+def _strip_clock_dot_times(s: str) -> str:
+    """Loại giờ viết bằng dấu chấm ("9.10 sáng mai", "lúc 14.05") để không bị hiểu nhầm là DD.MM."""
+    return _CLOCK_DOT_RE.sub(lambda m: m.group(1) if m.group(1) else " ", s)
 
 
 def _mark_weekdays(s: str) -> str:
@@ -53,7 +71,7 @@ def _mark_weekdays(s: str) -> str:
 
 
 def _words_to_digits(s: str) -> str:
-    """"hai mươi lăm" → "25", "mười một" → "11", "ba" → "3".
+    """"hai mươi lăm" → "25", "hai lăm" → "25", "hai mốt" → "21", "mười một" → "11", "ba" → "3".
 
     Gọi SAU khi đã đánh dấu thứ trong tuần và năm, nên "thứ năm" hay "năm 2026"
     không bị hiểu nhầm thành số 5.
@@ -65,6 +83,8 @@ def _words_to_digits(s: str) -> str:
         t = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
         nxt2 = tokens[i + 2] if i + 2 < len(tokens) else ""
+        nxt3 = tokens[i + 3] if i + 3 < len(tokens) else ""
+        prev = out[-1] if out else ""
         if t == "mười":  # 10–19
             if nxt in UNITS:
                 out.append(str(10 + UNITS[nxt]))
@@ -79,7 +99,24 @@ def _words_to_digits(s: str) -> str:
             else:
                 out.append(str(UNITS[t] * 10))
                 i += 2
-        elif t in UNITS and t not in ("mốt", "lăm", "nhăm"):  # 3 từ này chỉ là số khi đứng sau "mươi" / "mười"
+        elif (
+            t in TENS_SHORTHAND
+            and prev != "tháng"
+            and (
+                nxt in ("mốt", "lăm", "nhăm")
+                or (t == "hai" and nxt == "tư")
+                or (
+                    ((t == "hai" and nxt in UNITS) or (t == "ba" and nxt in ("một", "mốt")))
+                    and (
+                        prev in ("ngày", "mùng", "mồng")
+                        or (nxt2 == "tháng" and nxt3 not in ("nữa", "tới", "sau"))
+                    )
+                )
+            )
+        ):
+            out.append(str(TENS_SHORTHAND[t] * 10 + UNITS[nxt]))
+            i += 2
+        elif t in UNITS and t not in ("mốt", "lăm", "nhăm"):  # 3 từ này chỉ là số khi đứng sau "mươi" / "mười" / hàng chục
             out.append(str(UNITS[t]))
             i += 1
         else:
@@ -90,12 +127,20 @@ def _words_to_digits(s: str) -> str:
 
 def normalize(text: str) -> str:
     s = unicodedata.normalize("NFC", text).lower()
+    s = _strip_clock_dot_times(s)
+    # Bỏ dấu chấm không nằm giữa 2 chữ số (dấu chấm cuối câu "hai mươi lăm.", "mười một.")
+    # nhưng giữ nguyên dấu chấm trong ngày/giờ/số thập phân ("25.11.2026", "2.5").
+    s = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", s)
     s = re.sub(r"[,;!?()\"“”]", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     s = _mark_weekdays(s)
     # "ngày mốt" / "ngày kia" phải xử lý trước khi "mốt" bị coi là số 1
-    # ("hai mươi mốt" = 21 thì giữ nguyên, nhờ điều kiện "không đứng sau mươi")
-    s = re.sub(r"(?<!mươi )\b(?:ngày\s+)?(?:mốt|kia)\b", " @plus2 ", s)
+    # ("hai mươi mốt", "hai mốt", "ba mốt" = 21/31 thì giữ nguyên)
+    s = re.sub(
+        r"\b(?:(mươi|hai|ba|bốn|tư|năm|sáu|bảy|bẩy|tám|chín)\s+mốt|(?:ngày\s+)?(?:mốt|kia))\b",
+        lambda m: m.group(0) if m.group(1) else " @plus2 ",
+        s,
+    )
     # Giữ "năm" (year) không bị đổi thành số 5
     s = re.sub(r"\bnăm\s+(\d{4})\b", r" @y\1 ", s)
     s = re.sub(rf"\bnăm\s+{NEXT}\b", " @ynext ", s)
@@ -130,17 +175,43 @@ def _safe_date(y: int, m: int, d: int) -> date | None:
 
 
 def _absolute(s: str, base: date) -> DueResult | None:
-    """25/11, 25-11-2026, ngày 25 tháng 11 (năm 2026), ngày 25, mùng 5 tháng sau."""
-    m = re.search(r"\b(\d{1,2})\s*[/\-.]\s*(\d{1,2})(?:\s*[/\-.]\s*(\d{2,4}))?\b", s) or re.search(
-        r"\b(?:ngày|mùng|mồng)?\s*(\d{1,2})\s*tháng\s*(\d{1,2})\b(?:\s*@y(\d{4}))?", s
-    )
+    """2026-11-05, 25/11, 25-11-2026, ngày 25 tháng 11 (năm 2026), ngày 25, mùng 5 tháng sau."""
+    # Định dạng ISO YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD (ưu tiên trước để không bắt nhầm MM-DD)
+    m_iso = re.search(r"\b((?:19|20)\d{2})\s*([/\-.])\s*(\d{1,2})\s*\2\s*(\d{1,2})\b", s)
+    if m_iso:
+        d = _safe_date(int(m_iso.group(1)), int(m_iso.group(3)), int(m_iso.group(4)))
+        return DueResult(d, False, "ngày tháng năm (ISO)") if d else None
+
+    m = None
+    for cand in re.finditer(
+        r"(?<!\d[/\-.])\b(\d{1,2})\s*([/\-.])\s*(\d{1,2})(?:\s*\2\s*(\d{2,4}))?\b(?![/\-.]\d)", s
+    ):
+        sep = cand.group(2)
+        has_year = cand.group(4) is not None
+        # Khoảng thời lượng ("2-3 ngày nữa", "1-2 tuần nữa", "2-3 tháng 11") không phải DD-MM
+        if not has_year and sep == "-" and _DURATION_RANGE_AFTER.match(s[cand.end() :]):
+            continue
+        m = cand
+        break
+
     if m:
-        day, month = int(m.group(1)), int(m.group(2))
-        year = int(m.group(3)) if m.group(3) else None
+        day, month = int(m.group(1)), int(m.group(3))
+        year = int(m.group(4)) if m.group(4) else None
+    else:
+        m = re.search(r"\b(?:ngày|mùng|mồng)?\s*(\d{1,2})\s*tháng\s*(\d{1,2})\b(?:\s*@y(\d{4}))?", s)
+        if m:
+            day, month = int(m.group(1)), int(m.group(2))
+            year = int(m.group(3)) if m.group(3) else None
+
+    if m:
         if year is not None and year < 100:
             year += 2000
-        if year is None and "@ynext" in s:
-            year = base.year + 1
+        if year is None:
+            ym = re.search(r"@y(\d{4})\b", s)
+            if ym:
+                year = int(ym.group(1))
+            elif "@ynext" in s:
+                year = base.year + 1
         if year is not None:
             d = _safe_date(year, month, day)
             return DueResult(d, False, "ngày tháng năm") if d else None
@@ -188,27 +259,45 @@ def _weekday(s: str, base: date) -> DueResult | None:
 
 
 def _relative(s: str, base: date) -> DueResult | None:
-    """hôm nay, ngày mai, ngày kia, 3 ngày nữa, 2 tuần nữa."""
+    """hôm nay, ngày mai, ngày kia, 3 ngày nữa, 2-3 ngày nữa, 2 tuần nữa."""
     if "@plus2" in s:
         return DueResult(base + timedelta(days=2), False, "ngày kia")
     if re.search(r"\b(?:ngày\s+)?mai\b", s):
         return DueResult(base + timedelta(days=1), False, "ngày mai")
     if re.search(r"\b(?:hôm|bữa)\s+nay\b|\btrong\s+ngày\b|\bcuối\s+(?:ngày|giờ|buổi)\b|\btối\s+nay\b|\bchiều\s+nay\b", s):
         return DueResult(base, False, "hôm nay")
-    m = re.search(r"\b(\d{1,3})\s*(?:ngày|hôm)\s*(?:nữa|tới|sau)\b|\b(?:trong|sau)\s+(\d{1,3})\s*(?:ngày|hôm)\b", s)
+    m = re.search(
+        r"\b(?:(\d{1,3})\s*[-–~]\s*)?(\d{1,3})\s*(?:ngày|hôm)\s*(?:nữa|tới|sau)\b"
+        r"|\b(?:trong|sau)\s+(?:(\d{1,3})\s*[-–~]\s*)?(\d{1,3})\s*(?:ngày|hôm)\b",
+        s,
+    )
     if m:
-        return DueResult(base + timedelta(days=int(m.group(1) or m.group(2))), False, "N ngày nữa")
-    m = re.search(r"\b(\d{1,2})\s*tuần\s*(?:nữa|tới|sau)\b|\b(?:trong|sau)\s+(\d{1,2})\s*tuần\b", s)
+        lo_raw = m.group(1) or m.group(3)
+        hi = int(m.group(2) or m.group(4))
+        is_range = lo_raw is not None
+        n = max(int(lo_raw), hi) if is_range else hi
+        return DueResult(base + timedelta(days=n), is_range, "khoảng N ngày nữa" if is_range else "N ngày nữa")
+    m = re.search(
+        r"\b(?:(\d{1,2})\s*[-–~]\s*)?(\d{1,2})\s*tuần\s*(?:nữa|tới|sau)\b"
+        r"|\b(?:trong|sau)\s+(?:(\d{1,2})\s*[-–~]\s*)?(\d{1,2})\s*tuần\b",
+        s,
+    )
     if m:
-        return DueResult(base + timedelta(weeks=int(m.group(1) or m.group(2))), False, "N tuần nữa")
+        lo_raw = m.group(1) or m.group(3)
+        hi = int(m.group(2) or m.group(4))
+        is_range = lo_raw is not None
+        n = max(int(lo_raw), hi) if is_range else hi
+        return DueResult(base + timedelta(weeks=n), is_range, "khoảng N tuần nữa" if is_range else "N tuần nữa")
     if re.search(r"\btuần\s+nữa\b", s):
         return DueResult(base + timedelta(weeks=1), False, "1 tuần nữa")
-    m = re.search(r"\b(\d{1,2})\s*tháng\s*(?:nữa|tới)\b", s)
+    m = re.search(r"\b(?:(\d{1,2})\s*[-–~]\s*)?(\d{1,2})\s*tháng\s*(?:nữa|tới)\b", s)
     if m:
-        n = int(m.group(1))
+        lo_raw = m.group(1)
+        hi = int(m.group(2))
+        n = max(int(lo_raw), hi) if lo_raw is not None else hi
         start = _add_months(base, n)
         d = _safe_date(start.year, start.month, base.day) or _last_day(start)
-        return DueResult(d, True, "N tháng nữa")
+        return DueResult(d, True, "khoảng N tháng nữa" if lo_raw is not None else "N tháng nữa")
     return None
 
 
@@ -218,6 +307,8 @@ def _vague(s: str, base: date) -> DueResult | None:
     """
     mon = _monday(base)
     nxt = bool(re.search(rf"(?:tuần|tháng)\s+{NEXT}", s))
+    ym = re.search(r"@y(\d{4})\b", s)
+    explicit_year: int | None = int(ym.group(1)) if ym else None
 
     if re.search(r"\bcuối\s+tuần\b", s):
         return DueResult(mon + timedelta(days=13 if nxt else 6), True, "cuối tuần = Chủ nhật")
@@ -231,7 +322,15 @@ def _vague(s: str, base: date) -> DueResult | None:
     m = re.search(r"\b(đầu|giữa|cuối|hết)\s+tháng\s+(\d{1,2})\b", s)
     if m and 1 <= int(m.group(2)) <= 12:
         month = int(m.group(2))
-        first = date(base.year + (1 if month < base.month else 0), month, 1)
+        if explicit_year is not None:
+            year = explicit_year
+        elif "@ynext" in s:
+            year = base.year + 1
+        elif "@ythis" in s:
+            year = base.year
+        else:
+            year = base.year + (1 if month < base.month else 0)
+        first = date(year, month, 1)
         d = {"đầu": first, "giữa": first.replace(day=15)}.get(m.group(1), _last_day(first))
         return DueResult(d, True, f"{m.group(1)} tháng N")
     if re.search(r"\bcuối\s+tháng\b", s):
@@ -241,8 +340,22 @@ def _vague(s: str, base: date) -> DueResult | None:
     if re.search(r"\bgiữa\s+tháng\b", s):
         start = _add_months(base, 1) if nxt or base.day > 15 else base.replace(day=1)
         return DueResult(start.replace(day=15), True, "giữa tháng = ngày 15")
-    if re.search(r"\b(?:cuối|hết)\s+(?:@year|@ythis|@ynext)", s):
-        return DueResult(date(base.year + (1 if "@ynext" in s else 0), 12, 31), True, "cuối năm = 31/12")
+    m_year = re.search(r"\b(đầu|giữa|cuối|hết)\s+(?:@year|@ythis|@ynext|@y(\d{4}))\b", s)
+    if m_year:
+        part = m_year.group(1)
+        if m_year.group(2):
+            year = int(m_year.group(2))
+        elif "@ynext" in s:
+            year = base.year + 1
+        elif "@ythis" in s:
+            year = base.year
+        else:
+            year = base.year + (1 if part == "đầu" else 0)
+        if part == "đầu":
+            return DueResult(date(year, 1, 1), True, "đầu năm = 01/01")
+        if part == "giữa":
+            return DueResult(date(year, 6, 30), True, "giữa năm = 30/06")
+        return DueResult(date(year, 12, 31), True, "cuối năm = 31/12")
 
     # "trong tuần sau" / "tuần này" không nói thứ mấy → hết tuần đó (Chủ nhật)
     if re.search(rf"\btuần\s+{NEXT}\b", s):
@@ -287,4 +400,6 @@ def parse_due(text: str | None, base: date) -> DueResult:
         r = rule(s, base)
         if r and r.date:
             return r
+    if not re.search(r"\d", s) or re.search(r"\b(?:19|20)\d{2}\s*([/\-.])\s*\d{1,2}\s*\1\s*\d{1,2}\b", s):
+        return DueResult(None)
     return _fallback(text, base) or DueResult(None)

@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Ellipsis, Plus } from 'lucide-react'
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, type SortingStrategy } from '@dnd-kit/sortable'
@@ -40,13 +40,17 @@ function AddTaskForm({ boardId, columnId, tone }: { boardId: number; columnId: n
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
+  const submittingRef = useRef(false)
   const add = useMutation({
-    mutationFn: () => createTask(boardId, { column_id: columnId, title: title.trim() }),
+    mutationFn: (taskTitle: string) => createTask(boardId, { column_id: columnId, title: taskTitle }),
     onSuccess: () => {
       setTitle('')
       qc.invalidateQueries({ queryKey: ['board', boardId] })
     },
     onError: (e) => alert(errorMessage(e)),
+    onSettled: () => {
+      submittingRef.current = false
+    },
   })
 
   if (!open) {
@@ -62,7 +66,11 @@ function AddTaskForm({ boardId, columnId, tone }: { boardId: number; columnId: n
   }
   const submit = (e?: FormEvent) => {
     e?.preventDefault()
-    if (title.trim()) add.mutate()
+    if (add.isPending || submittingRef.current) return
+    const trimmed = title.trim()
+    if (!trimmed) return
+    submittingRef.current = true
+    add.mutate(trimmed)
   }
   return (
     <form onSubmit={submit} className="space-y-2">
@@ -101,6 +109,7 @@ function KanbanColumn({
   toneIndex,
   dropIndex,
   canEdit,
+  canDeleteColumn,
   totalCount,
   onOpenTask,
 }: {
@@ -114,6 +123,8 @@ function KanbanColumn({
   dropIndex: number | null
   /** Người đang xem có được kéo thẻ này không (người làm / người tạo / trưởng nhóm) */
   canEdit: (t: Task) => boolean
+  /** Chỉ trưởng nhóm được xóa cột (backend cũng chặn) */
+  canDeleteColumn: boolean
   totalCount: number
   onOpenTask: (id: number) => void
 }) {
@@ -132,6 +143,7 @@ function KanbanColumn({
   const update = useMutation({
     mutationFn: (body: { name?: string; is_done?: boolean }) => updateColumn(column.id, body),
     onSuccess: refresh,
+    onError: (e) => alert(errorMessage(e)),
   })
   const remove = useMutation({ mutationFn: () => deleteColumn(column.id), onSuccess: refresh, onError: (e) => alert(errorMessage(e)) })
 
@@ -178,15 +190,17 @@ function KanbanColumn({
               >
                 {column.is_done ? 'Bỏ đánh dấu "hoàn thành"' : 'Đánh dấu là cột hoàn thành'}
               </button>
-              <button
-                className="block w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50"
-                onClick={() => {
-                  setMenu(false)
-                  if (confirm(`Xóa cột “${column.name}” và ${totalCount} thẻ trong cột?`)) remove.mutate()
-                }}
-              >
-                Xóa cột
-              </button>
+              {canDeleteColumn && (
+                <button
+                  className="block w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50"
+                  onClick={() => {
+                    setMenu(false)
+                    if (confirm(`Xóa cột “${column.name}” và ${totalCount} thẻ trong cột?`)) remove.mutate()
+                  }}
+                >
+                  Xóa cột
+                </button>
+              )}
             </div>
           )}
         </div>

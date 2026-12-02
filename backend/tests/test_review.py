@@ -24,8 +24,8 @@ def _setup(client, monkeypatch, answer=None):
     lan = register(client, "lan@example.com", "Trần Thị Lan")
     minh = register(client, "minh@example.com", "Lê Quang Minh")
     ws = client.post("/api/workspaces", json={"name": "Nhóm KLTN"}, headers=auth(nam)).json()
-    for e in ("lan@example.com", "minh@example.com"):
-        client.post(f"/api/workspaces/{ws['id']}/members", json={"email": e}, headers=auth(nam))
+    for u in (lan, minh):
+        client.post("/api/workspaces/join", json={"invite_code": ws["invite_code"]}, headers=auth(u))
     r = client.post(
         f"/api/workspaces/{ws['id']}/meetings",
         data={"title": "Họp tuần 1", "meeting_date": "2026-11-16", "text": TRANSCRIPT},
@@ -202,7 +202,7 @@ def test_manual_task_with_name_assignee(client):
     nam = register(client, "nam@example.com", "Nguyễn Văn Nam")
     lan = register(client, "lan@example.com", "Trần Thị Lan")
     ws = client.post("/api/workspaces", json={"name": "N"}, headers=auth(nam)).json()
-    client.post(f"/api/workspaces/{ws['id']}/members", json={"email": "lan@example.com"}, headers=auth(nam))
+    client.post("/api/workspaces/join", json={"invite_code": ws["invite_code"]}, headers=auth(lan))
     b = _board(client, nam, ws["boards"][0]["id"])
     col = b["columns"][0]["id"]
 

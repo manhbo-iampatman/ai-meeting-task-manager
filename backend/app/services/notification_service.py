@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Board, BoardColumn, Notification, Task, User
+from app.models import Board, BoardColumn, Notification, Task, User, WorkspaceMember
 
 
 def notify_assigned(db: Session, task: Task, board: Board, actor: User) -> None:
@@ -40,6 +40,10 @@ def generate_due_notifications(db: Session, user: User, today: date | None = Non
         select(Task, Board)
         .join(BoardColumn, Task.column_id == BoardColumn.id)
         .join(Board, Task.board_id == Board.id)
+        .join(
+            WorkspaceMember,
+            (WorkspaceMember.workspace_id == Board.workspace_id) & (WorkspaceMember.user_id == user.id),
+        )
         .where(
             Task.assignee_id == user.id,
             Task.due_date.is_not(None),
@@ -49,6 +53,9 @@ def generate_due_notifications(db: Session, user: User, today: date | None = Non
     ).all()
     if not rows:
         return
+
+    # Tuần tự hóa theo user để các request GET /notifications đồng thời không sinh trùng thông báo
+    db.scalar(select(User.id).where(User.id == user.id).with_for_update())
 
     existing = {
         (n.type, n.payload.get("task_id"), n.payload.get("due_date"))
@@ -63,6 +70,7 @@ def generate_due_notifications(db: Session, user: User, today: date | None = Non
         key = (ntype, task.id, task.due_date.isoformat())
         if key in existing:
             continue
+        existing.add(key)
         db.add(
             Notification(
                 user_id=user.id,

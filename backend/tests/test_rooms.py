@@ -29,6 +29,7 @@ class FakeLiveKit:
     def __init__(self):
         self.rooms: dict[str, dict] = {}
         self.inside: dict[str, list[int]] = {}
+        self.removed: list[tuple[str, str]] = []
         self.down = False
 
     def _check(self):
@@ -52,6 +53,16 @@ class FakeLiveKit:
     def set_metadata(self, name, metadata):
         self._check()
         self.rooms[name] = metadata
+
+    def remove_participant(self, room_name, identity):
+        self._check()
+        self.removed.append((room_name, str(identity)))
+        if room_name in self.inside:
+            try:
+                uid = int(identity)
+            except ValueError:
+                return
+            self.inside[room_name] = [x for x in self.inside[room_name] if x != uid]
 
 
 @pytest.fixture(autouse=True)
@@ -235,6 +246,44 @@ def test_recording_is_one_run_and_only_host_or_owner_controls_it(client, fake_li
     r = client.post(f"/api/rooms/{code}/recording/start", headers=auth(lan))
     assert r.status_code == 409 and "không ghi lại được" in r.json()["detail"]
     assert client.post(f"/api/rooms/{code}/end", headers=auth(minh)).status_code == 403
+
+
+def test_recording_commits_before_livekit_notifies_browsers(client, fake_livekit):
+    """Chống lỗi tranh chấp qua LiveKit Cloud: ngay khoảnh khắc `set_metadata` phát WebSocket
+    `recording=on` cho các trình duyệt, phiên CSDL độc lập (request `POST /tracks` đến ngay lập tức)
+    PHẢI thấy `room.recording == 'on'` (không bị 409 do chưa commit)."""
+    nam, lan, ws = _setup(client)
+    code = _open(client, nam, ws)["code"]
+    observed: list[tuple[str, str]] = []
+    orig_set_meta = fake_livekit.set_metadata
+    orig_del_room = fake_livekit.delete_room
+
+    def on_set_metadata(name: str, meta: dict):
+        with SessionLocal() as concurrent_db:
+            r = room_service.get_room_by_code(concurrent_db, name)
+            observed.append(("set_metadata", r.recording))
+        orig_set_meta(name, meta)
+
+    def on_delete_room(name: str):
+        with SessionLocal() as concurrent_db:
+            r = room_service.get_room_by_code(concurrent_db, name)
+            observed.append(("delete_room", r.status))
+        orig_del_room(name)
+
+    fake_livekit.set_metadata = on_set_metadata
+    fake_livekit.delete_room = on_delete_room
+
+    assert client.post(f"/api/rooms/{code}/recording/start", headers=auth(nam)).status_code == 200
+    assert client.post(f"/api/rooms/{code}/tracks", json={"mime": "audio/webm", "elapsed_ms": 0}, headers=auth(nam)).status_code == 201
+    assert client.post(f"/api/rooms/{code}/tracks", json={"mime": "audio/webm", "elapsed_ms": 0}, headers=auth(lan)).status_code == 201
+    assert client.post(f"/api/rooms/{code}/recording/stop", headers=auth(nam)).status_code == 200
+    assert client.post(f"/api/rooms/{code}/end", headers=auth(nam)).status_code == 200
+
+    assert observed == [
+        ("set_metadata", "on"),
+        ("set_metadata", "stopped"),
+        ("delete_room", "ended"),
+    ]
 
 
 def test_room_without_recording_creates_no_meeting(client):
@@ -727,3 +776,23 @@ def test_without_speaker_labels_behaves_like_phase_4():
     res = extract_meeting(llm, SPOKEN, date(2026, 11, 18), MEMBERS, use_speakers=False)
     assert "Trần Thị Lan:" not in llm.prompts[0] and "Dạ phần slide để em làm ạ." in llm.prompts[0]
     assert res.items[0].assignee_match == "ambiguous" and res.items[0].assignee_id is None
+
+
+def test_livekit_cloud_vs_lan_url_routing(client, monkeypatch):
+    """Chế độ LAN (localhost) → `livekit_url = None` (đi qua Vite /rtc); LiveKit Cloud → trả `wss://...`."""
+    assert lk.http_base_url("wss://meetflow-demo.livekit.cloud/") == "https://meetflow-demo.livekit.cloud"
+    assert lk.http_base_url("http://localhost:7880/") == "http://localhost:7880"
+    assert lk.browser_livekit_url("http://localhost:7880") is None
+    assert lk.browser_livekit_url("http://127.0.0.1:7880") is None
+    assert lk.browser_livekit_url("wss://meetflow-demo.livekit.cloud/") == "wss://meetflow-demo.livekit.cloud"
+    assert lk.browser_livekit_url("https://meetflow-demo.livekit.cloud") == "wss://meetflow-demo.livekit.cloud"
+
+    h = register(client, "host@example.com", "Chủ phòng")
+    ws_id = client.post("/api/workspaces", json={"name": "Nhóm Cloud"}, headers=auth(h)).json()["id"]
+    code = client.post(f"/api/workspaces/{ws_id}/room", json={}, headers=auth(h)).json()["code"]
+
+    monkeypatch.setattr(get_settings(), "LIVEKIT_URL", "http://localhost:7880")
+    assert client.post(f"/api/rooms/{code}/join", headers=auth(h)).json()["livekit_url"] is None
+
+    monkeypatch.setattr(get_settings(), "LIVEKIT_URL", "wss://meetflow-demo.livekit.cloud")
+    assert client.post(f"/api/rooms/{code}/join", headers=auth(h)).json()["livekit_url"] == "wss://meetflow-demo.livekit.cloud"

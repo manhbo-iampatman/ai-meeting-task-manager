@@ -4,9 +4,13 @@ Hình và tiếng KHÔNG đi qua các API này (chúng đi thẳng giữa trình
 mở / vào / kết thúc phòng, bật / dừng ghi âm, và nhận ghi âm của từng người gửi lên từng khúc.
 """
 
+import asyncio
+
 from fastapi import APIRouter, HTTPException, Request, status
 
 from app.api.deps import DB, CurrentUser, get_membership
+from app.core import livekit as lk
+from app.core.database import SessionLocal
 from app.core.realtime import publish_event, workspace_room
 from app.models import Meeting, MeetingRoom, User, Workspace
 from app.schemas.room import RoomCreate, RoomEndOut, RoomJoinOut, RoomOut, TrackCreate, TrackOut
@@ -22,7 +26,7 @@ def _out(db: DB, room: MeetingRoom, user: User) -> RoomOut:
     out.workspace_name = ws.name if ws else ""
     out.owner_id = ws.owner_id if ws else None
     out.is_member = svc.is_member(db, room.workspace_id, user.id)
-    out.is_host = room.host_id == user.id
+    out.is_host = out.is_member and room.host_id == user.id
     out.can_control = svc.can_control(db, room, user)
     return out
 
@@ -61,7 +65,12 @@ def join_room(code: str, user: CurrentUser, db: DB):
     db.commit()
     if joined:  # trang nhóm của người khác cập nhật danh sách thành viên
         publish_event(workspace_room(room.workspace_id), {"type": "members_updated"})
-    return RoomJoinOut(room=_out(db, room, user), token=token, joined_workspace=joined)
+    return RoomJoinOut(
+        room=_out(db, room, user),
+        token=token,
+        livekit_url=lk.browser_livekit_url(),
+        joined_workspace=joined,
+    )
 
 
 def _controlled_room(db: DB, code: str, user: User) -> MeetingRoom:
@@ -99,7 +108,8 @@ def leave_room(code: str, user: CurrentUser, db: DB):
     was_host = room.host_id == user.id
     meeting = svc.leave_room(db, room, user)
     svc.try_finalize(db, room)
-    db.commit()
+    if db.in_transaction() or db.new or db.dirty or db.deleted:
+        db.commit()
     db.refresh(room)  # nạp lại thông tin chủ phòng mới
     if was_host:
         svc.notify_room(room)
@@ -115,7 +125,9 @@ def end_room(code: str, user: CurrentUser, db: DB):
     room = _controlled_room(db, code, user)
     meeting = svc.end_room(db, room)
     svc.try_finalize(db, room)  # không ai còn đang gửi ghi âm thì xử lý luôn, khỏi chờ
-    db.commit()
+    if db.in_transaction() or db.new or db.dirty or db.deleted:
+        db.commit()
+    db.refresh(room)
     svc.notify_room(room)
     if meeting:
         db.refresh(meeting)
@@ -135,15 +147,34 @@ def create_track(code: str, data: TrackCreate, user: CurrentUser, db: DB):
     return TrackOut(track_id=track.id, next_seq=track.next_seq)
 
 
+def _append_chunk_sync(track_id: int, user_id: int, seq: int, data: bytes) -> int:
+    """Ghi khúc ghi âm trong luồng riêng với session CSDL riêng để không chặn event loop."""
+    with SessionLocal() as db:
+        return svc.append_chunk(db, track_id, user_id, seq, data)
+
+
 @router.put("/room-tracks/{track_id}/chunks/{seq}", response_model=TrackOut)
-async def upload_chunk(track_id: int, seq: int, request: Request, user: CurrentUser, db: DB):
+async def upload_chunk(track_id: int, seq: int, request: Request, user: CurrentUser):
     """Nhận một khúc ghi âm (dữ liệu thô trong thân request). Vẫn nhận sau khi phòng đã kết thúc
     — đó là phần "đến muộn" của người rớt mạng."""
-    if int(request.headers.get("content-length") or 0) > svc.MAX_CHUNK_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Khúc ghi âm quá lớn")
-    data = await request.body()
-    next_seq = svc.append_chunk(db, track_id, user, seq, data)
-    db.commit()
+    raw_cl = request.headers.get("content-length")
+    if raw_cl is not None:
+        try:
+            content_length = int(raw_cl)
+        except ValueError:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Header Content-Length không hợp lệ") from None
+        if content_length < 0:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Header Content-Length không hợp lệ")
+        if content_length > svc.MAX_CHUNK_BYTES:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Khúc ghi âm quá lớn")
+    buf = bytearray()
+    async for part in request.stream():
+        if not part:
+            continue
+        if len(buf) + len(part) > svc.MAX_CHUNK_BYTES:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Khúc ghi âm quá lớn")
+        buf.extend(part)
+    next_seq = await asyncio.to_thread(_append_chunk_sync, track_id, user.id, seq, bytes(buf))
     return TrackOut(track_id=track_id, next_seq=next_seq)
 
 
@@ -153,13 +184,16 @@ def finish_track(track_id: int, user: CurrentUser, db: DB):
     track = svc.finish_track(db, track_id, user)
     room = track.room
     late = room.finalized and track.meeting_id is not None and track.has_new_audio
+    finalized_now = False
     if not late:
-        svc.try_finalize(db, room)  # người cuối cùng gửi xong → xử lý luôn, khỏi chờ đủ 2 phút
-    db.commit()
+        finalized_now = svc.try_finalize(db, room)  # người cuối cùng gửi xong → xử lý luôn, khỏi chờ đủ 2 phút
+    if db.in_transaction() or db.new or db.dirty or db.deleted:
+        db.commit()
     if late:  # cuộc họp đã được nhận dạng mà không có phần này → nhận dạng bổ sung
         meeting_service.enqueue_late_track(track.id)
-    elif room.finalized and room.meeting_id:
+    elif finalized_now and room.meeting_id:
         meeting = db.get(Meeting, room.meeting_id)
         if meeting:
+            db.refresh(meeting)
             meeting_service.notify_meeting(meeting)
     return TrackOut(track_id=track.id, next_seq=track.next_seq)

@@ -113,6 +113,7 @@ backend\.venv\Scripts\python experiments\exp1_stt.py --data experiments/data --m
 - VRAM báo **mức tăng so với nền** (nvidia-smi đo toàn GPU — nên tắt Ollama, trình duyệt nặng khi đo).
 - **Lưu ý khi viết Chương 4:** MeetFlow chạy faster-whisper với `condition_on_previous_text=False`, nên `initial_prompt` chỉ tác động **cửa sổ 30 giây đầu** của file → tác động lên WER toàn cuộc họp bị pha loãng một cách cấu trúc. Backend `hf:` đưa gợi ý vào mọi đoạn 30 giây. Cột "Chép lại gợi ý" = số cuộc họp Whisper chép nguyên gợi ý → MeetFlow tự chạy lại KHÔNG gợi ý (dòng "có gợi ý" của cuộc đó thực chất là kết quả không gợi ý).
 - Backend `hf:` không có VAD + lọc ảo giác như MeetFlow → so sánh PhoWhisper công bằng nhất là qua bản CTranslate2 (`fw:`).
+- **Dịch vụ đám mây (bổ sung 01/12/2026):** `--models large-v3 el:scribe_v3 gemini:gemini-3.5-transcribe`. Gọi thẳng dịch vụ (không bọc dự phòng Whisper), khóa API lấy từ `backend/.env`, **âm thanh được gửi ra ngoài và tính phí theo phút**. ElevenLabs nhận tên thành viên làm từ khóa ở cấu hình "có gợi ý"; Gemini thì không (Google không cho dùng từ khóa cùng mốc thời gian).
 
 ### Bước 2 — TN2 & TN3: So sánh LLM & lan truyền lỗi End-to-End
 ```powershell

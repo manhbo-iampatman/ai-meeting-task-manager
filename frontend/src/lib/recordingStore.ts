@@ -31,7 +31,9 @@ let dbPromise: Promise<IDBDatabase> | null = null
 
 function openDB(): Promise<IDBDatabase> {
   if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
+    let p: Promise<IDBDatabase>
+    p = new Promise<IDBDatabase>((resolve, reject) => {
+      let settled = false
       const req = indexedDB.open(DB_NAME, DB_VERSION)
       req.onupgradeneeded = () => {
         const db = req.result
@@ -43,15 +45,38 @@ function openDB(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains('roomTracks')) db.createObjectStore('roomTracks', { keyPath: 'trackId' })
       }
       req.onsuccess = () => {
+        if (settled) {
+          req.result.close()
+          return
+        }
+        settled = true
         // Tab khác mở bản web mới hơn (cần nâng cấp CSDL) → nhường, không chặn nó
         req.result.onversionchange = () => {
           req.result.close()
-          dbPromise = null
+          if (dbPromise === p) dbPromise = null
+        }
+        req.result.onclose = () => {
+          if (dbPromise === p) dbPromise = null
         }
         resolve(req.result)
       }
-      req.onerror = () => reject(req.error)
+      req.onerror = () => {
+        if (settled) return
+        settled = true
+        if (dbPromise === p) dbPromise = null
+        reject(req.error ?? new Error('Không mở được IndexedDB'))
+      }
+      req.onblocked = () => {
+        if (settled) return
+        settled = true
+        if (dbPromise === p) dbPromise = null
+        reject(new Error('IndexedDB đang bị chặn bởi tab khác'))
+      }
+    }).catch((err) => {
+      if (dbPromise === p) dbPromise = null
+      throw err
     })
+    dbPromise = p
   }
   return dbPromise
 }
@@ -65,8 +90,8 @@ function tx<T>(stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransactio
         const req = fn(t)
         if (req) req.onsuccess = () => (result = req.result)
         t.oncomplete = () => resolve(result)
-        t.onerror = () => reject(t.error)
-        t.onabort = () => reject(t.error)
+        t.onerror = () => reject(t.error ?? new Error('IndexedDB transaction failed'))
+        t.onabort = () => reject(t.error ?? new Error('IndexedDB transaction aborted'))
       }),
   )
 }
@@ -112,7 +137,8 @@ export async function deleteRecording(id: string): Promise<void> {
       }
     }
     t.oncomplete = () => resolve()
-    t.onerror = () => reject(t.error)
+    t.onerror = () => reject(t.error ?? new Error('IndexedDB transaction failed'))
+    t.onabort = () => reject(t.error ?? new Error('IndexedDB transaction aborted'))
   })
 }
 
@@ -126,6 +152,8 @@ export async function deleteRecording(id: string): Promise<void> {
 export type RoomTrackMeta = {
   trackId: number
   roomCode: string
+  /** ID người sở hữu track — tránh tài khoản khác đăng nhập trên cùng trình duyệt gửi nhầm / xóa nhầm */
+  userId?: number
   /** Số khúc máy chủ đã nhận (= số thứ tự khúc tiếp theo cần gửi) */
   acked: number
   /** Đã ngừng ghi (không còn khúc mới) → gửi hết thì báo "xong" cho máy chủ */
@@ -169,7 +197,8 @@ export async function deleteChunks(recordingId: string, uptoSeq?: number): Promi
       c.continue()
     }
     t.oncomplete = () => resolve()
-    t.onerror = () => reject(t.error)
+    t.onerror = () => reject(t.error ?? new Error('IndexedDB transaction failed'))
+    t.onabort = () => reject(t.error ?? new Error('IndexedDB transaction aborted'))
   })
 }
 

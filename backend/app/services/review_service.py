@@ -10,7 +10,18 @@ from sqlalchemy.orm import Session
 
 from fastapi import HTTPException, status
 
-from app.models import Board, BoardColumn, ExtractedTask, ExtractedTaskStatus, Meeting, MeetingStatus, Task, User, Workspace
+from app.models import (
+    Board,
+    BoardColumn,
+    ExtractedTask,
+    ExtractedTaskStatus,
+    Meeting,
+    MeetingStatus,
+    Task,
+    User,
+    Workspace,
+    WorkspaceMember,
+)
 from app.services.board_service import position_at_index
 from app.services.notification_service import notify_assigned
 
@@ -40,15 +51,41 @@ def push_to_board(db: Session, meeting: Meeting, board: Board, actor: User) -> l
 
     Chỉ `flush`, KHÔNG `commit`: route gọi commit một lần ở cuối → cả lần đẩy là một transaction.
     """
+    # Khóa Meeting và nạp lại đầu việc nháp mới nhất để chống bấm đúp / 2 người duyệt đẩy đồng thời
+    locked = db.scalar(
+        select(Meeting)
+        .where(Meeting.id == meeting.id)
+        .with_for_update(of=Meeting)
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy cuộc họp")
+    meeting = locked
+
     if board.workspace_id != meeting.workspace_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Bảng không thuộc nhóm của cuộc họp")
     if meeting.status in MeetingStatus.PROCESSING:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cuộc họp đang được xử lý")
 
-    drafts = [d for d in meeting.extracted_tasks if d.status != ExtractedTaskStatus.ACCEPTED]
+    drafts = db.scalars(
+        select(ExtractedTask)
+        .where(ExtractedTask.meeting_id == meeting.id, ExtractedTask.status != ExtractedTaskStatus.ACCEPTED)
+        .order_by(ExtractedTask.position, ExtractedTask.id)
+        .execution_options(populate_existing=True)
+    ).all()
     chosen = [d for d in drafts if d.selected]
     if not chosen:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Chưa chọn đầu việc nào để đẩy lên bảng")
+
+    # Chỉ giao việc & gửi thông báo cho người hiện vẫn còn là thành viên nhóm (Bug #20)
+    member_ids = set(
+        db.scalars(
+            select(WorkspaceMember.user_id).where(WorkspaceMember.workspace_id == meeting.workspace_id)
+        ).all()
+    )
+    for d in drafts:
+        if d.assignee_id is not None and d.assignee_id not in member_ids:
+            d.assignee_id = None
 
     col = first_column(db, board)
     n = db.scalar(select(func.count()).where(Task.column_id == col.id)) or 0
@@ -77,4 +114,5 @@ def push_to_board(db: Session, meeting: Meeting, board: Board, actor: User) -> l
             d.status = ExtractedTaskStatus.REJECTED
     meeting.status = MeetingStatus.DONE
     db.flush()
+    db.expire(meeting, ["extracted_tasks"])
     return created

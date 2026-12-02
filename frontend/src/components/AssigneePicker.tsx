@@ -34,12 +34,19 @@ export default function AssigneePicker({
     setName(assigneeName ?? '')
     if (assigneeId) setTyping(false)
     else if (assigneeName) setTyping(true)
+    else setTyping(false)
   }, [assigneeId, assigneeName])
 
   const commitName = () => {
     const v = name.trim()
-    if (v && v !== (assigneeName ?? '')) onChange({ assignee_id: null, assignee_name: v })
-    if (!v && !assigneeName) setTyping(false) // bỏ dở, chưa gõ gì → quay lại như cũ
+    if (v) {
+      if (v !== (assigneeName ?? '')) onChange({ assignee_id: null, assignee_name: v })
+      else if (v !== name) setName(v)
+      return
+    }
+    if (assigneeName) onChange({ assignee_id: null, assignee_name: null })
+    setName('')
+    setTyping(false)
   }
 
   const cls = `w-full rounded-lg border border-slate-300 bg-field px-2.5 py-1.5 text-sm outline-none focus:border-brand-500 disabled:bg-slate-50 ${className}`

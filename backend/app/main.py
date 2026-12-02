@@ -23,7 +23,7 @@ from app.services import room_service
 settings = get_settings()
 logging.basicConfig(level=logging.INFO)
 check_jwt_secret(settings.JWT_SECRET)  # khóa ký JWT yếu → dừng ngay, không chạy
-log_redact.install()  # che token= / ticket= trong log của uvicorn
+log_redact.install()  # che token / ticket / Bearer trong log của uvicorn, httpx, httpcore
 
 
 ROOM_WATCH_INTERVAL = 5  # giây
@@ -52,6 +52,7 @@ async def room_watcher() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    log_redact.install()  # bảo đảm cả các handler thêm sau khi import app đều được gắn bộ lọc
     # Khi backend khởi động: chạy nền tác vụ nghe sự kiện từ Redis (tiến độ từ worker AI)
     # và tác vụ rà soát phòng họp trực tuyến
     background = [asyncio.create_task(redis_listener()), asyncio.create_task(room_watcher())]

@@ -53,7 +53,7 @@ class LoginLimiter:
             if left <= 0:
                 del self._blocked_until[key]
                 return 0
-            return math.ceil(left)
+            return min(math.ceil(self.block_sec), math.ceil(left))
 
     def record_failure(self, email: str, ip: str) -> None:
         key = self._key(email, ip)

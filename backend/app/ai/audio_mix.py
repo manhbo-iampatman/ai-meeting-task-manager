@@ -53,8 +53,10 @@ def _iter_pcm_blocks(path: Path, block_samples: int = BLOCK_SAMPLES):
     import av
     import numpy as np
 
+    from app.ai.audio_safe import safe_open_audio
+
     av_errors = _av_errors(av)
-    with av.open(str(path)) as container:
+    with safe_open_audio(path) as container:
         stream = next((s for s in container.streams if s.type == "audio"), None)
         if stream is None:
             return
@@ -107,18 +109,6 @@ def load_audio(path: Path):
     except Exception as e:  # noqa: BLE001 — file hỏng / rỗng
         log.warning("Không giải mã được %s: %s", path, e)
         return None
-
-
-def segment_rms(audio, start: float, end: float) -> float | None:
-    """Âm lượng trung bình (RMS) của đoạn [start, end] giây từ mảng âm thanh đã giải mã."""
-    if audio is None:
-        return None
-    import numpy as np
-
-    a, b = max(0, int(start * RATE)), min(len(audio), int(end * RATE))
-    if b <= a:
-        return None
-    return round(float(np.sqrt(np.mean(np.square(audio[a:b], dtype=np.float64)))), 5)
 
 
 def segments_rms(path: Path, intervals: list[tuple[float, float]]) -> list[float | None]:

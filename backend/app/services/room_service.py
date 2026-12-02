@@ -42,8 +42,38 @@ def is_member(db: Session, workspace_id: int, user_id: int) -> bool:
     return db.get(WorkspaceMember, (workspace_id, user_id)) is not None
 
 
+def _active_member_ids(db: Session, workspace_id: int) -> set[int]:
+    return set(
+        db.scalars(
+            select(WorkspaceMember.user_id).where(WorkspaceMember.workspace_id == workspace_id)
+        ).all()
+    )
+
+
+def _fallback_host_id(
+    db: Session, workspace_id: int, candidates: list[int], active_members: set[int]
+) -> int | None:
+    """Chọn chủ phòng hợp lệ mới: ưu tiên người vào sớm nhất đang trong phòng và còn trong nhóm,
+    nếu không có thì giao cho trưởng nhóm hoặc thành viên còn lại."""
+    for uid in candidates:
+        if uid in active_members:
+            return uid
+    ws = db.get(Workspace, workspace_id)
+    if ws is not None and ws.owner_id in active_members:
+        return ws.owner_id
+    if active_members:
+        return db.scalar(
+            select(WorkspaceMember.user_id)
+            .where(WorkspaceMember.workspace_id == workspace_id)
+            .order_by(WorkspaceMember.joined_at)
+        )
+    return None
+
+
 def can_control(db: Session, room: MeetingRoom, user: User) -> bool:
-    """Ai được bắt đầu / dừng ghi và kết thúc phòng: chủ phòng + trưởng nhóm."""
+    """Ai được bắt đầu / dừng ghi và kết thúc phòng: chủ phòng + trưởng nhóm (phải đang là thành viên)."""
+    if not is_member(db, room.workspace_id, user.id):
+        return False
     if room.host_id == user.id:
         return True
     ws = db.get(Workspace, room.workspace_id)
@@ -68,6 +98,19 @@ def get_room_by_code(db: Session, code: str) -> MeetingRoom:
     room = db.scalar(select(MeetingRoom).where(MeetingRoom.code == code.strip()))
     if room is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Link phòng họp không đúng")
+    return room
+
+
+def _lock_room(db: Session, room_id: int) -> MeetingRoom | None:
+    """Khóa hàng MeetingRoom (`FOR UPDATE OF meeting_rooms`) và nạp lại dữ liệu mới nhất từ CSDL."""
+    room = db.scalar(
+        select(MeetingRoom)
+        .where(MeetingRoom.id == room_id)
+        .with_for_update(of=MeetingRoom)
+        .execution_options(populate_existing=True)
+    )
+    if room is not None:
+        db.expire(room, ["tracks"])
     return room
 
 
@@ -141,9 +184,37 @@ def join_room(db: Session, room: MeetingRoom, user: User) -> tuple[str, bool]:
 
     joined_workspace = False
     if not is_member(db, room.workspace_id, user.id):
-        db.add(WorkspaceMember(workspace_id=room.workspace_id, user_id=user.id, role="member", nicknames=[]))
-        db.flush()
-        joined_workspace = True
+        from app.models import Notification, Workspace
+        from app.services import block_service
+
+        # Bị trưởng nhóm xóa khỏi nhóm → link phòng họp (đang mở hay mở sau này) không cho vào lại,
+        # trừ khi trưởng nhóm đã mời lại bằng email
+        ws = db.get(Workspace, room.workspace_id)
+        if ws is not None:
+            block_service.require_not_blocked(
+                db,
+                ws,
+                user.id,
+                block_service.BLOCKED_ROOM_MESSAGE,
+                extra_blocked=user.id in (room.kicked_user_ids or []),
+            )
+
+        try:
+            with db.begin_nested():
+                db.add(WorkspaceMember(workspace_id=room.workspace_id, user_id=user.id, role="member", nicknames=[]))
+                for n in db.scalars(
+                    select(Notification).where(Notification.user_id == user.id, Notification.type == "workspace_invite")
+                ):
+                    if n.payload.get("workspace_id") == room.workspace_id and n.payload.get("status") == "pending":
+                        n.is_read = True
+                        n.payload = {**n.payload, "status": "accepted"}
+                block_service.unblock(db, room.workspace_id, user.id)
+                db.flush()
+            joined_workspace = True
+        except IntegrityError:
+            # Người ngoài nhóm bấm đúp vào phòng qua link mời → request song song đã thêm thành viên rồi
+            if db.get(WorkspaceMember, (room.workspace_id, user.id)) is None:
+                raise
 
     # Phòng đủ người thì báo lỗi dễ hiểu ngay ở đây (LiveKit cũng tự chặn ở tầng dưới)
     try:
@@ -166,12 +237,16 @@ def join_room(db: Session, room: MeetingRoom, user: User) -> tuple[str, bool]:
 # ---------- Chủ phòng rời phòng / vắng mặt ----------
 
 
-def transfer_host(db: Session, room: MeetingRoom, new_host_id: int) -> None:
+def transfer_host(db: Session, room: MeetingRoom, new_host_id: int | None) -> None:
     """Nhượng quyền chủ phòng. Chủ phòng mới được bắt đầu / dừng ghi, kết thúc phòng, và sau buổi
     họp là người được duyệt đầu việc (cùng với trưởng nhóm)."""
+    locked = _lock_room(db, room.id)
+    if locked is None or locked.status != RoomStatus.OPEN:
+        return
+    room = locked
     room.host_id = new_host_id
     room.host_absent_since = None
-    db.flush()
+    db.commit()  # chốt CSDL trước khi báo qua LiveKit để trình duyệt hỏi lại thấy ngay chủ phòng mới
     _push_metadata(room)
 
 
@@ -179,22 +254,33 @@ def leave_room(db: Session, room: MeetingRoom, user: User) -> Meeting | None:
     """Người dùng chủ động bấm "Rời phòng".
 
     - Không phải chủ phòng → không có gì để làm (LiveKit tự biết người đó đã rời).
-    - Chủ phòng rời, phòng còn người → NGAY LẬP TỨC nhượng quyền cho người vào sớm nhất còn lại.
-    - Chủ phòng là người cuối cùng → rời là kết thúc buổi họp luôn.
+    - Chủ phòng rời, phòng còn thành viên hợp lệ → NGAY LẬP TỨC nhượng quyền cho người vào sớm nhất còn lại.
+    - Chủ phòng là thành viên hợp lệ cuối cùng → rời là kết thúc buổi họp luôn.
 
     Trả về cuộc họp nếu phòng vừa kết thúc và có ghi âm.
     """
     if room.status != RoomStatus.OPEN or room.host_id != user.id:
         return None
+    room_id, code = room.id, room.code
     try:
-        inside = lk.get_livekit().participant_ids(room.code) or []
+        inside = lk.get_livekit().participant_ids(code) or []
     except lk.LiveKitError:
         return None  # không hỏi được LiveKit → để tác vụ nền xử lý sau (chủ phòng vắng 1 phút)
-    others = [uid for uid in inside if uid != user.id]
-    if others:
-        transfer_host(db, room, others[0])
+    locked = _lock_room(db, room_id)
+    if locked is None or locked.status != RoomStatus.OPEN or locked.host_id != user.id:
         return None
-    return end_room(db, room)
+    active_members = _active_member_ids(db, locked.workspace_id)
+    stale_non_members = [uid for uid in inside if uid not in active_members]
+    others = [uid for uid in inside if uid != user.id and uid in active_members]
+    if others:
+        transfer_host(db, locked, others[0])
+        for uid in stale_non_members:
+            lk.remove_participant(code, str(uid))
+        return None
+    if locked.host_id not in active_members:
+        locked.host_id = _fallback_host_id(db, locked.workspace_id, [], active_members)
+        db.flush()
+    return end_room(db, locked)
 
 
 # ---------- Ghi âm ----------
@@ -208,6 +294,10 @@ def _push_metadata(room: MeetingRoom) -> None:
 
 
 def start_recording(db: Session, room: MeetingRoom) -> None:
+    locked = _lock_room(db, room.id)
+    if locked is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Link phòng họp không đúng")
+    room = locked
     if room.status != RoomStatus.OPEN:
         raise HTTPException(status.HTTP_410_GONE, "Phòng họp này đã kết thúc")
     if room.recording == "on":
@@ -215,15 +305,22 @@ def start_recording(db: Session, room: MeetingRoom) -> None:
     if room.recording == "stopped":
         raise HTTPException(status.HTTP_409_CONFLICT, "Buổi họp này đã dừng ghi âm, không ghi lại được")
     room.recording_started_at = now_utc()
-    db.flush()
+    # QUAN TRỌNG: phải commit TRƯỚC khi gọi LiveKit Cloud. Nếu đẩy metadata trước khi commit,
+    # LiveKit Cloud phát WebSocket "recording=on" về trình duyệt ngay giữa chừng cuộc gọi HTTPS,
+    # trình duyệt lập tức gọi POST /tracks trong khi transaction ở đây chưa commit → bị 409!
+    db.commit()
     _push_metadata(room)
 
 
 def stop_recording(db: Session, room: MeetingRoom) -> None:
-    if room.recording != "on":
+    locked = _lock_room(db, room.id)
+    if locked is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Link phòng họp không đúng")
+    room = locked
+    if room.status != RoomStatus.OPEN or room.recording != "on":
         raise HTTPException(status.HTTP_409_CONFLICT, "Phòng không ở trạng thái đang ghi âm")
     room.recording_stopped_at = now_utc()
-    db.flush()
+    db.commit()
     _push_metadata(room)
 
 
@@ -244,6 +341,13 @@ def create_track(db: Session, room: MeetingRoom, user: User, mime: str, elapsed_
     """Trình duyệt vừa bắt đầu ghi mic → mở một track. `elapsed_ms` = máy ghi đã chạy được bao lâu
     (đo bằng đồng hồ của trình duyệt) → suy ra thời điểm bắt đầu theo đồng hồ MÁY CHỦ, để mọi
     track dùng chung một đồng hồ dù máy mỗi người lệch giờ nhau."""
+    # Khóa MeetingRoom để đồng bộ với end_room (tránh tạo track mồ côi meeting_id=None)
+    locked = _lock_room(db, room.id)
+    if locked is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Link phòng họp không đúng")
+    room = locked
+    if not is_member(db, room.workspace_id, user.id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Bạn không còn là thành viên của nhóm")
     if room.recording != "on" or room.status != RoomStatus.OPEN:
         raise HTTPException(status.HTTP_409_CONFLICT, "Phòng không ở trạng thái đang ghi âm")
     started = now_utc() - timedelta(milliseconds=max(0, min(elapsed_ms, 60_000)))
@@ -264,16 +368,22 @@ def create_track(db: Session, room: MeetingRoom, user: User, mime: str, elapsed_
     return track
 
 
-def append_chunk(db: Session, track_id: int, user: User, seq: int, data: bytes) -> int:
+def append_chunk(db: Session, track_id: int, user: User | int, seq: int, data: bytes) -> int:
     """Nối một khúc ghi âm vào file của track. Trả về số thứ tự khúc tiếp theo đang chờ.
 
     Gửi lại khúc đã nhận (mạng chập chờn, trình duyệt gửi lại) → bỏ qua, không nối hai lần
     (idempotent). Gửi nhảy cóc → từ chối, trình duyệt gửi lại từ đúng khúc đang chờ.
     """
+    user_id = user.id if isinstance(user, User) else user
     # Khóa dòng trong lúc nối: hai request cho cùng track không ghi chồng lên nhau
-    track = db.scalar(select(MeetingTrack).where(MeetingTrack.id == track_id).with_for_update())
-    if track is None or track.user_id != user.id:
+    track = db.scalar(select(MeetingTrack).where(MeetingTrack.id == track_id).with_for_update(of=MeetingTrack))
+    if track is None or track.user_id != user_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy bản ghi âm")
+    workspace_id = db.scalar(select(MeetingRoom.workspace_id).where(MeetingRoom.id == track.room_id))
+    if workspace_id is None or not is_member(db, workspace_id, user_id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Bạn không còn là thành viên của nhóm")
+    if track.finished:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Bản ghi đã kết thúc, không thể gửi thêm")
     if seq < track.next_seq:
         return track.next_seq
     if seq > track.next_seq:
@@ -284,19 +394,45 @@ def append_chunk(db: Session, track_id: int, user: User, seq: int, data: bytes) 
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Ghi âm quá lớn")
     path = track_abspath(track)
     assert path is not None
-    with path.open("ab") as f:
-        f.write(data)
-    track.size += len(data)
-    track.next_seq += 1
-    db.flush()
+    orig_size = path.stat().st_size if path.exists() else 0
+    try:
+        with path.open("ab") as f:
+            f.write(data)
+            f.flush()
+        track.size += len(data)
+        track.next_seq += 1
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            with path.open("r+b") as f:
+                f.truncate(orig_size)
+        except OSError:
+            log.warning("Không cắt lại được file %s về %d byte sau lỗi lưu DB", path, orig_size)
+        raise
     return track.next_seq
 
 
 def finish_track(db: Session, track_id: int, user: User) -> MeetingTrack:
-    track = db.get(MeetingTrack, track_id)
+    room_id = db.scalar(select(MeetingTrack.room_id).where(MeetingTrack.id == track_id))
+    if room_id is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy bản ghi âm")
+    # Khóa MeetingRoom trước rồi mới khóa MeetingTrack để cùng thứ tự khóa với end_room/try_finalize,
+    # đồng thời chờ mọi append_chunk đang chạy commit xong trước khi đánh dấu finished.
+    room = _lock_room(db, room_id)
+    track = db.scalar(
+        select(MeetingTrack)
+        .where(MeetingTrack.id == track_id)
+        .with_for_update(of=MeetingTrack)
+        .execution_options(populate_existing=True)
+    )
     if track is None or track.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy bản ghi âm")
+    if room is None or not is_member(db, room.workspace_id, user.id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Bạn không còn là thành viên của nhóm")
     track.finished = True
+    if track.meeting_id is None and room.meeting_id is not None:
+        track.meeting_id = room.meeting_id
     db.flush()
     return track
 
@@ -309,6 +445,11 @@ def end_room(db: Session, room: MeetingRoom) -> Meeting | None:
 
     Trả về cuộc họp vừa tạo (hoặc None).
     """
+    # Khóa hàng MeetingRoom để chống tạo 2 cuộc họp trùng (reconcile vs chủ phòng) và đồng bộ với create_track
+    locked = _lock_room(db, room.id)
+    if locked is None:
+        return None
+    room = locked
     if room.status == RoomStatus.ENDED:
         return db.get(Meeting, room.meeting_id) if room.meeting_id else None
     now = now_utc()
@@ -331,11 +472,19 @@ def end_room(db: Session, room: MeetingRoom) -> Meeting | None:
         db.add(meeting)
         db.flush()
         room.meeting_id = meeting.id
-        for t in room.tracks:
+        tracks = db.scalars(
+            select(MeetingTrack)
+            .where(MeetingTrack.room_id == room.id)
+            .order_by(MeetingTrack.id)
+            .execution_options(populate_existing=True)
+        ).all()
+        for t in tracks:
             t.meeting_id = meeting.id
     else:
         room.finalized = True  # không có gì để nhận dạng
-    db.flush()
+    # Chốt CSDL trước khi đóng phòng bên LiveKit (tránh trình duyệt bị ngắt kết nối và hỏi lại trạng thái
+    # hoặc gửi nốt khúc cuối trong khi CSDL chưa lưu trạng thái ended / meeting_id)
+    db.commit()
 
     try:
         lk.get_livekit().delete_room(room.code)  # ngắt kết nối mọi người còn trong phòng
@@ -347,25 +496,54 @@ def end_room(db: Session, room: MeetingRoom) -> Meeting | None:
 def try_finalize(db: Session, room: MeetingRoom) -> bool:
     """Phòng đã kết thúc: đủ ghi âm của mọi người (hoặc đã chờ hết 2 phút) thì đưa vào hàng đợi
     nhận dạng. Trả về True nếu vừa chốt."""
-    if room.status != RoomStatus.ENDED or room.finalized or room.meeting_id is None:
+    locked = _lock_room(db, room.id)
+    if locked is None or locked.status != RoomStatus.ENDED or locked.finalized:
         return False
+    room = locked
+    if room.meeting_id is None:
+        # Cuộc họp đã bị xóa trong lúc chờ (ON DELETE SET NULL) → đánh dấu xong để reconcile không quét mãi
+        room.finalized = True
+        db.flush()
+        return True
+
+    meeting = db.scalar(
+        select(Meeting)
+        .where(Meeting.id == room.meeting_id)
+        .with_for_update(of=Meeting)
+        .execution_options(populate_existing=True)
+    )
+    if meeting is None:  # cuộc họp đã bị xóa trong lúc chờ
+        room.finalized = True
+        db.flush()
+        return True
+    if meeting.status != MeetingStatus.UPLOADED:
+        # Cuộc họp đã chuyển sang trạng thái xử lý / xong từ trước → không đẩy vào hàng đợi lần 2
+        room.finalized = True
+        db.flush()
+        return True
+
+    tracks = db.scalars(
+        select(MeetingTrack)
+        .where(MeetingTrack.room_id == room.id)
+        .order_by(MeetingTrack.id)
+        .execution_options(populate_existing=True)
+    ).all()
     waited = (now_utc() - room.ended_at).total_seconds() if room.ended_at else 0
-    all_in = all(t.finished for t in room.tracks)
+    # Phải có ít nhất 1 track mới coi là "đủ ghi âm" (tránh all([]) == True báo lỗi ở giây 0)
+    all_in = bool(tracks) and all(t.finished for t in tracks)
     if not all_in and waited < get_settings().ROOM_UPLOAD_WAIT_SEC:
         return False
 
-    meeting = db.get(Meeting, room.meeting_id)
     room.finalized = True
-    if meeting is None:  # cuộc họp đã bị xóa trong lúc chờ
-        db.flush()
-        return True
     meeting.status_note = None
-    if not any(t.size > 0 for t in room.tracks):
+    if not any(t.size > 0 for t in tracks):
         meeting.status = MeetingStatus.FAILED
         meeting.error = "Không nhận được ghi âm của ai (không ai bật mic, hoặc trình duyệt chưa gửi kịp)."
+        db.flush()
     else:
+        # Đẩy room.finalized=True & status_note=None vào cùng transaction mà enqueue_transcription commit trước khi gọi Redis
+        db.flush()
         meeting_service.enqueue_transcription(meeting)
-    db.flush()
     return True
 
 
@@ -397,50 +575,122 @@ def reconcile(db: Session) -> None:
     Với phòng đã kết thúc: thử chốt ghi âm (đủ ghi âm / hết thời gian chờ).
     """
     s = get_settings()
-    now = now_utc()
-    for room in db.scalars(select(MeetingRoom).where(MeetingRoom.status == RoomStatus.OPEN)).all():
+    # Chỉ đọc (id, code) rồi kết thúc transaction trước khi gọi LiveKit để không giữ snapshot/object cũ
+    open_rooms = db.execute(
+        select(MeetingRoom.id, MeetingRoom.code).where(MeetingRoom.status == RoomStatus.OPEN)
+    ).all()
+    db.rollback()
+
+    for room_id, code in open_rooms:
         try:
-            inside = lk.get_livekit().participant_ids(room.code)
+            inside = lk.get_livekit().participant_ids(code)
         except lk.LiveKitError:
             continue  # LiveKit tạm không trả lời → không vội kết luận phòng trống
-        if inside:
-            changed = False
+
+        now = now_utc()
+        room = _lock_room(db, room_id)
+        if room is None or room.status != RoomStatus.OPEN:
+            db.rollback()
+            continue
+
+        active_members = _active_member_ids(db, room.workspace_id)
+        raw_inside = inside or []
+        valid_inside = [uid for uid in raw_inside if uid in active_members]
+        to_kick: list[int] = [uid for uid in raw_inside if uid not in active_members]
+
+        changed = False
+        host_changed = False
+        if room.host_id is not None and room.host_id not in active_members:
+            old_host_id = room.host_id
+            if old_host_id not in to_kick:
+                to_kick.append(old_host_id)
+            room.host_id = _fallback_host_id(db, room.workspace_id, valid_inside, active_members)
+            room.host_absent_since = None
+            changed = True
+            host_changed = True
+            log.info(
+                "Phòng %s: chủ phòng %s không còn là thành viên nhóm → chuyển quyền cho user %s",
+                room.code,
+                old_host_id,
+                room.host_id,
+            )
+
+        if valid_inside:
             if room.empty_since is not None:
                 room.empty_since, changed = None, True
             if room.first_joined_at is None:
                 room.first_joined_at, changed = now, True
-            if room.host_id in inside:
+            if room.host_id in valid_inside:
                 if room.host_absent_since is not None:  # chủ phòng đã vào lại kịp → vẫn là chủ phòng
                     room.host_absent_since, changed = None, True
             elif room.host_absent_since is None:
                 room.host_absent_since, changed = now, True
             elif (now - room.host_absent_since).total_seconds() >= s.ROOM_HOST_ABSENT_SEC:
-                log.info("Phòng %s: chủ phòng vắng quá lâu → nhượng quyền cho user %s", room.code, inside[0])
-                transfer_host(db, room, inside[0])
-                db.commit()
-                notify_room(room)
-                continue
+                log.info("Phòng %s: chủ phòng vắng quá lâu → nhượng quyền cho user %s", room.code, valid_inside[0])
+                room.host_id = valid_inside[0]
+                room.host_absent_since = None
+                changed = True
+                host_changed = True
             if changed:
+                meta_to_push = metadata(room) if host_changed else None
                 db.commit()
+                if host_changed and meta_to_push is not None:
+                    try:
+                        lk.get_livekit().set_metadata(code, meta_to_push)
+                    except lk.LiveKitError as e:
+                        log.warning("Không báo được trạng thái ghi âm cho phòng %s: %s", code, e)
+                    notify_room(room)
+            else:
+                db.rollback()
+            for uid in to_kick:
+                lk.remove_participant(code, str(uid))
             continue
 
-        # --- Không còn ai trong phòng ---
+        # --- Không còn thành viên hợp lệ nào trong phòng ---
+        closed = False
         if room.first_joined_at is None:  # vừa tạo, người mở chưa kịp lấy vé (hoặc lấy vé bị lỗi)
             if (now - room.created_at).total_seconds() >= s.ROOM_UNJOINED_CLOSE_SEC:
+                if changed:
+                    db.flush()
                 _close_idle_room(db, room, "mở ra mà không ai vào")
-            continue
-        if room.empty_since is None:
+                closed = True
+        elif room.empty_since is None:
             room.empty_since = now
-            db.commit()
+            changed = True
         elif (now - room.empty_since).total_seconds() >= s.ROOM_EMPTY_CLOSE_SEC:
+            if changed:
+                db.flush()
             _close_idle_room(db, room, "không còn ai")
+            closed = True
 
-    pending = db.scalars(
-        select(MeetingRoom).where(MeetingRoom.status == RoomStatus.ENDED, MeetingRoom.finalized.is_(False))
+        if not closed:
+            if changed:
+                meta_to_push = metadata(room) if host_changed else None
+                db.commit()
+                if host_changed and meta_to_push is not None:
+                    try:
+                        lk.get_livekit().set_metadata(code, meta_to_push)
+                    except lk.LiveKitError as e:
+                        log.warning("Không báo được trạng thái ghi âm cho phòng %s: %s", code, e)
+                    notify_room(room)
+            else:
+                db.rollback()
+            for uid in to_kick:
+                lk.remove_participant(code, str(uid))
+
+    pending_ids = db.scalars(
+        select(MeetingRoom.id).where(MeetingRoom.status == RoomStatus.ENDED, MeetingRoom.finalized.is_(False))
     ).all()
-    for room in pending:
+    for room_id in pending_ids:
+        room = db.get(MeetingRoom, room_id)
+        if room is None:
+            continue
         if try_finalize(db, room):
-            db.commit()
+            if db.in_transaction() or db.new or db.dirty or db.deleted:
+                db.commit()
             meeting = db.get(Meeting, room.meeting_id) if room.meeting_id else None
             if meeting:
+                db.refresh(meeting)
                 meeting_service.notify_meeting(meeting)
+        else:
+            db.rollback()

@@ -8,11 +8,19 @@ import { useAuth } from '../stores/auth'
  * Mất kết nối thì tự kết nối lại sau 2, 4, 8… tối đa 15 giây (exponential backoff).
  * Trả về `true/false` = đang kết nối hay không.
  */
-export function useRealtime(path: string | null, onMessage: (msg: Record<string, unknown>) => void) {
+export function useRealtime(
+  path: string | null,
+  onMessage: (msg: Record<string, unknown>) => void,
+  onReconnect?: () => void,
+) {
   const token = useAuth((s) => s.token)
   const [connected, setConnected] = useState(false)
   const handler = useRef(onMessage)
-  handler.current = onMessage // luôn dùng hàm mới nhất mà không phải kết nối lại
+  const reconnectHandler = useRef(onReconnect)
+  useEffect(() => {
+    handler.current = onMessage // luôn dùng hàm mới nhất mà không phải kết nối lại
+    reconnectHandler.current = onReconnect
+  })
 
   useEffect(() => {
     if (!token || !path) return
@@ -21,6 +29,7 @@ export function useRealtime(path: string | null, onMessage: (msg: Record<string,
     let ping: number | undefined
     let closedByUs = false
     let attempt = 0
+    let hasConnected = false
 
     const connect = () => {
       const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
@@ -37,16 +46,20 @@ export function useRealtime(path: string | null, onMessage: (msg: Record<string,
           return /* bỏ qua tin nhắn lỗi */
         }
         if (msg.type === 'auth_ok') {
+          const isReconnect = hasConnected || attempt > 0
+          hasConnected = true
           attempt = 0
           setConnected(true)
+          if (isReconnect) reconnectHandler.current?.()
           return
         }
         handler.current(msg)
       }
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         setConnected(false)
         window.clearInterval(ping)
-        if (!closedByUs) {
+        // Mã 1008 (policy/auth): mất quyền hoặc tài nguyên không còn → dừng thử nối lại
+        if (!closedByUs && ev.code !== 1008) {
           attempt += 1
           retry = window.setTimeout(connect, Math.min(1000 * 2 ** attempt, 15000))
         }

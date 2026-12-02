@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { User } from '../api/types'
 
 // Mỗi người một cặp màu chuyển cố định theo id → nhìn màu là nhận ra người
@@ -17,8 +18,30 @@ function initials(name: string): string {
   return (last[0] ?? '?').toUpperCase()
 }
 
-export default function Avatar({ user, size = 'md' }: { user: Pick<User, 'id' | 'full_name'>; size?: 'sm' | 'md' }) {
+export default function Avatar({
+  user,
+  size = 'md',
+}: {
+  user: Pick<User, 'id' | 'full_name'> & { avatar_url?: string | null }
+  size?: 'sm' | 'md'
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const cls = size === 'sm' ? 'size-6 text-[11px]' : 'size-8 text-sm'
+  const showImg = Boolean(user.avatar_url) && failedUrl !== user.avatar_url
+
+  if (showImg) {
+    return (
+      <img
+        src={user.avatar_url!}
+        alt=""
+        title={user.full_name}
+        referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(user.avatar_url ?? null)}
+        className={`inline-block shrink-0 rounded-full object-cover shadow-sm ring-2 ring-white/60 dark:ring-white/10 ${cls}`}
+      />
+    )
+  }
+
   return (
     <span
       title={user.full_name}

@@ -8,9 +8,25 @@ from app.schemas.common import ORMModel, UserBrief
 class WorkspaceCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Tên nhóm không được để trống")
+        return v
+
 
 class WorkspaceUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Tên nhóm không được để trống")
+        return v
 
 
 class JoinIn(BaseModel):
@@ -47,6 +63,12 @@ class BoardBrief(ORMModel):
     name: str
 
 
+class PendingInviteOut(BaseModel):
+    id: int
+    user: UserBrief
+    created_at: datetime
+
+
 class WorkspaceSummary(BaseModel):
     id: int
     name: str
@@ -62,4 +84,5 @@ class WorkspaceDetail(BaseModel):
     invite_code: str
     my_role: str
     members: list[MemberOut]
+    pending_invites: list[PendingInviteOut] = []
     boards: list[BoardBrief]

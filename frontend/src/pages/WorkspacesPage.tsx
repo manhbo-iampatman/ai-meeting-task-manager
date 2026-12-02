@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowUpRight, LogIn, Plus, SquareKanban, Users } from 'lucide-react'
+import { ArrowUpRight, Check, LogIn, Plus, SquareKanban, UserPlus, Users, X } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createWorkspace, joinWorkspace, listWorkspaces } from '../api/endpoints'
+import { acceptInvite, createWorkspace, declineInvite, joinWorkspace, listNotifications, listWorkspaces } from '../api/endpoints'
 import { Button, ErrorText, Input, Skeleton } from '../components/ui'
 import { errorMessage } from '../lib/utils'
 
@@ -16,8 +16,13 @@ export default function WorkspacesPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const { data, isLoading } = useQuery({ queryKey: ['workspaces'], queryFn: listWorkspaces })
+  const { data: notifData } = useQuery({ queryKey: ['notifications'], queryFn: listNotifications, refetchInterval: 10000 })
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
+
+  const pendingInvites = (notifData?.items ?? []).filter(
+    (n) => n.type === 'workspace_invite' && n.payload.status === 'pending',
+  )
 
   const create = useMutation({
     mutationFn: createWorkspace,
@@ -33,11 +38,65 @@ export default function WorkspacesPage() {
       navigate(`/workspaces/${ws.id}`)
     },
   })
+  const accept = useMutation({
+    mutationFn: acceptInvite,
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['notifications'] })
+      qc.invalidateQueries({ queryKey: ['workspaces'] })
+      navigate(`/workspaces/${res.workspace_id}`)
+    },
+    onError: (e) => alert(errorMessage(e)),
+  })
+  const decline = useMutation({
+    mutationFn: declineInvite,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }),
+    onError: (e) => alert(errorMessage(e)),
+  })
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-8">
       <h1 className="text-3xl font-bold tracking-tight">Nhóm của bạn</h1>
       <p className="mt-1.5 text-sm text-slate-500">Mỗi nhóm có thành viên, các bảng công việc và các cuộc họp.</p>
+
+      {pendingInvites.length > 0 && (
+        <div className="mt-6 space-y-3">
+          {pendingInvites.map((inv) => (
+            <div
+              key={inv.id}
+              className="glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-200 p-4"
+            >
+              <div className="flex items-center gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-700">
+                  <UserPlus className="size-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">
+                    {inv.payload.inviter_name ?? 'Trưởng nhóm'} mời bạn vào nhóm “{inv.payload.workspace_name}”
+                  </p>
+                  <p className="text-xs text-slate-500">Bấm Chấp nhận để tham gia bảng công việc và cuộc họp của nhóm.</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  onClick={() => accept.mutate(inv.id)}
+                  disabled={accept.isPending || decline.isPending}
+                >
+                  <Check className="size-4" aria-hidden="true" /> Chấp nhận
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => decline.mutate(inv.id)}
+                  disabled={accept.isPending || decline.isPending}
+                >
+                  <X className="size-4" aria-hidden="true" /> Từ chối
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {isLoading ? (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Đang tải danh sách nhóm">

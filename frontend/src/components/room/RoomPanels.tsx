@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useParticipants } from '@livekit/components-react'
 import { Track, type Participant } from 'livekit-client'
 import { Check, Copy, Hand, Mic, MicOff, Pin, PinOff, X } from 'lucide-react'
 import type { RecordingState, Room } from '../../api/types'
+import { copyText } from '../../lib/utils'
 import { avatarColor, initialOf } from './layout'
 
 export type PanelKind = 'people' | 'info'
@@ -131,6 +132,14 @@ export function PeoplePanel({
 export function InfoPanel({ room, recording }: { room: Room; recording: RecordingState }) {
   const link = `${window.location.origin}/room/${room.code}`
   const [copied, setCopied] = useState(false)
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+    }
+  }, [])
+
   return (
     <div className="space-y-4 text-sm">
       <div>
@@ -147,9 +156,14 @@ export function InfoPanel({ room, recording }: { room: Room; recording: Recordin
           type="button"
           className="mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-brand-600 transition hover:bg-brand-500/15"
           onClick={async () => {
-            await navigator.clipboard.writeText(link)
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1500)
+            if (await copyText(link)) {
+              setCopied(true)
+              if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+              copiedTimerRef.current = setTimeout(() => {
+                setCopied(false)
+                copiedTimerRef.current = null
+              }, 1500)
+            }
           }}
         >
           {copied ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}

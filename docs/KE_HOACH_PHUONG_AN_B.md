@@ -204,7 +204,7 @@ Công cụ: thư viện `jiwer`.
 - **Kiến thức cần nắm:** kiến trúc client–server, REST API, Docker là gì, vì sao chọn FastAPI
 
 ### Giai đoạn 1 – Phân tích thiết kế (Tuần 2: 23/11 – 29/11)
-- [ ] Khảo sát sản phẩm tương tự: Trello, Jira, Notion AI, Otter.ai, Fireflies.ai
+- [x] Khảo sát sản phẩm tương tự: Trello, Jira, Notion AI, Otter.ai, Fireflies.ai — xong 18/11/2026, xem `KHAO_SAT_SAN_PHAM_TUONG_TU.md`
 - [ ] Vẽ use case, sơ đồ hoạt động của pipeline AI, ERD, sơ đồ tuần tự "upload → task"
 - [ ] Wireframe các màn hình chính
 - **Kiến thức cần nắm:** UML, chuẩn hóa CSDL, vì sao thiết kế human-in-the-loop
@@ -242,7 +242,7 @@ Công cụ: thư viện `jiwer`.
 - [x] Ghép bản ghi có tên người nói, lọc tiếng vọng, đưa vào pipeline GĐ4
 - [x] Dùng tên người nói để giao việc "để em làm" cho đúng người
 - [x] Thử với hai thiết bị thật trong cùng Wi-Fi (laptop + điện thoại, 20/11/2026): vào phòng, camera, giao diện điện thoại, laptop chia sẻ màn hình → điện thoại xem được (điện thoại tự chia sẻ thì không được — giới hạn của trình duyệt), ghi âm từng người, bản ghi đúng tên người nói — dùng file giọng thay mic
-- [x] Giao diện phòng kiểu Google Meet (giơ tay, ghim) + cuộc họp chạy tiếp khi chuyển trang (ô thu nhỏ, Quay lại = thu nhỏ, giữ màn hình sáng) — 20/11/2026, đã thử trong trình duyệt (máy tính + khung điện thoại); còn thử trên điện thoại thật
+- [x] Giao diện phòng kiểu Google Meet (giơ tay, ghim) + cuộc họp chạy tiếp khi chuyển trang (ô thu nhỏ, Quay lại = thu nhỏ, giữ màn hình sáng) — 20/11/2026, đã thử trong trình duyệt (máy tính + khung điện thoại) và trên điện thoại thật (22/11/2026)
 - [ ] Còn lại: mic thật (giọng người), tiếng vọng thật (loa ngoài), rớt mạng giữa buổi — xem mục 10 của `GIAI_THICH_GIAI_DOAN_6.md`
 - **Kiến thức cần nắm:** WebRTC (SFU, ICE/STUN/TURN), vì sao trình duyệt bắt buộc HTTPS mới cho dùng cam / mic, JWT cấp quyền vào phòng, vì sao ghi riêng từng người thay cho tách người nói bằng AI (diarization)
 
@@ -303,7 +303,7 @@ D:\KLTN\DT2\
 | AI bịa đầu việc | Bắt trích dẫn câu gốc (`evidence`), prompt cấm suy diễn, con người duyệt |
 | Gemini hết hạn mức miễn phí | Chuyển sang Ollama hoặc Groq qua biến môi trường |
 | GPU 4GB thiếu VRAM | int8, xử lý tuần tự, dự phòng chạy CPU hoặc Groq |
-| Mất mạng khi bảo vệ | Ollama + Whisper chạy offline, cộng video demo dự phòng |
+| Mất mạng khi bảo vệ | Ollama + Whisper chạy offline (ElevenLabs lỗi thì tự chuyển Whisper, hoặc đặt `STT_PROVIDER=local`), cộng video demo dự phòng |
 | Trễ tiến độ | Làm phần lõi F01–F17 trước; mở rộng E1–E4 chỉ khi còn thời gian |
 
 ---
@@ -470,3 +470,15 @@ Rà soát code theo `CLAUDE.md` (mục 7 – Bảo mật) tìm ra 4 điểm cầ
 | `JWT_SECRET` còn là chuỗi mẫu / quá ngắn mà backend vẫn chạy | **Từ chối khởi động** nếu khóa là giá trị mẫu hoặc ngắn hơn 32 ký tự, kèm lệnh tạo khóa ngẫu nhiên |
 
 **Còn tồn tại (để GĐ8):** token đăng nhập sống 7 ngày, chưa thu hồi được trước hạn; chưa rà soát pháp lý dữ liệu cá nhân (Nghị định 13/2023/NĐ-CP, gửi bản ghi họp sang Gemini); backend chưa có lint (ruff), thư viện chưa ghim phiên bản, chưa có CI.
+
+## 19. Nhận dạng giọng nói trên đám mây (01/12/2026)
+
+Thử bằng giọng thật (tự đọc 4 kịch bản): Whisper `large-v3` trên máy sai 24,9% số từ; ElevenLabs `scribe_v3` 8,4%; Gemini `gemini-3.5-transcribe` 8,6% (chi tiết: `GIAI_THICH_GIAI_DOAN_3.md` mục 9). Quyết định của người làm khóa luận:
+
+| Điểm | Quyết định |
+|---|---|
+| Có cố định một mô hình không | **Không.** Làm khung "cắm-rút": đổi bộ nhận dạng = đổi 1 dòng `STT_PROVIDER`; sau này tìm được mô hình tốt hơn thì thêm 1 "phích cắm" |
+| Chọn bộ ở đâu | **Cấu hình chung** trong `backend/.env` (không chọn trên giao diện) |
+| Mặc định | **ElevenLabs Scribe v3** (đang có 10.000 credit miễn phí; rẻ hơn Gemini ~30%; gửi được tên thành viên làm từ khóa cùng mốc thời gian). Gemini là lựa chọn thứ hai |
+| Dịch vụ đám mây lỗi | **Tự chuyển sang Whisper trên máy**; trang cuộc họp ghi rõ đã dùng dự phòng |
+| Đề cương | Chỉ ghi so sánh các cỡ Whisper → cần báo giảng viên hướng dẫn trước khi đưa dịch vụ đám mây vào TN1 / Chương 4 |

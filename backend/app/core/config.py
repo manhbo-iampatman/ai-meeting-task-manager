@@ -15,22 +15,38 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     APP_NAME: str = "MeetFlow"
-    DEBUG: bool = True
 
     DATABASE_URL: str = "postgresql+psycopg://meetflow:meetflow@localhost:5433/meetflow"
     REDIS_URL: str = "redis://localhost:6379/0"
 
     JWT_SECRET: str = "change-me"
     CORS_ORIGINS: str = "http://localhost:5173"
+    # Đăng nhập bằng Google (OAuth 2.0 Web Client ID). Để trống = ẩn nút Google trên giao diện.
+    GOOGLE_CLIENT_ID: str = ""
 
     UPLOAD_DIR: str = "uploads"
 
     # --- AI ---
-    STT_PROVIDER: Literal["local", "groq"] = "local"
-    WHISPER_MODEL: str = "large-v3-turbo"
+    # Bộ chuyển giọng nói → văn bản (kiểu "cắm-rút": đổi bộ = đổi 1 dòng trong .env):
+    #   local      = Whisper chạy trên máy (GPU), miễn phí, không gửi âm thanh ra ngoài
+    #   elevenlabs = ElevenLabs Scribe (đám mây, trả phí theo phút)
+    #   gemini     = Google Gemini Transcribe (đám mây, trả phí theo phút)
+    STT_PROVIDER: Literal["local", "elevenlabs", "gemini"] = "local"
+    WHISPER_MODEL: str = "large-v3"
     WHISPER_DEVICE: Literal["cuda", "cpu", "auto"] = "cuda"
     WHISPER_COMPUTE_TYPE: str = "int8_float16"
     WHISPER_MODEL_DIR: str = "models_cache"
+    # Bộ đám mây lỗi (mất mạng, quá tải, hết tiền...) → tự chạy Whisper trên máy thay thế
+    STT_FALLBACK_LOCAL: bool = True
+    # Gửi tên + biệt danh thành viên làm "từ khóa gợi ý" (ElevenLabs; tốn thêm ~20% phí)
+    STT_KEYTERMS: bool = True
+    # Chờ dịch vụ đám mây tối đa bao lâu cho MỘT file / một đoạn (giây)
+    STT_CLOUD_TIMEOUT_SEC: int = 900
+    ELEVENLABS_API_KEY: str = ""
+    ELEVENLABS_STT_MODEL: str = "scribe_v3"
+    GEMINI_STT_MODEL: str = "gemini-3.5-transcribe"
+    # Gemini chỉ nhận tối đa 30 phút/lần khi xin mốc thời gian từng chữ → họp dài hơn thì cắt đoạn
+    GEMINI_STT_CHUNK_SEC: int = 1200
 
     LLM_PROVIDER: Literal["gemini", "ollama"] = "gemini"
     GEMINI_API_KEY: str = ""
@@ -48,7 +64,6 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SEC: int = 60
     # Giới hạn ký tự mỗi đoạn khi chia bản ghi dài. 0 = dùng mặc định của từng mô hình.
     LLM_CHUNK_CHARS: int = 0
-    GROQ_API_KEY: str = ""
 
     # --- Phòng họp trực tuyến "Online Meeting" (LiveKit) ---
     LIVEKIT_URL: str = "http://localhost:7880"  # backend gọi API quản lý phòng của LiveKit ở đây

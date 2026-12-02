@@ -2,6 +2,7 @@
 
 **Đề tài KLTN:** Nghiên cứu và xây dựng hệ thống quản lý công việc nhóm tích hợp AI tự động tóm tắt cuộc họp và tạo đầu việc.
 
+- **Tiến độ hiện tại (đọc đầu tiên):** [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)
 - Kế hoạch chi tiết: [docs/KE_HOACH_PHUONG_AN_B.md](docs/KE_HOACH_PHUONG_AN_B.md)
 - Khảo sát sản phẩm tương tự (Chương 1): [docs/KHAO_SAT_SAN_PHAM_TUONG_TU.md](docs/KHAO_SAT_SAN_PHAM_TUONG_TU.md)
 - Giải thích kiến thức Giai đoạn 0: [docs/GIAI_THICH_GIAI_DOAN_0.md](docs/GIAI_THICH_GIAI_DOAN_0.md)
@@ -65,6 +66,17 @@ Không có Worker AI thì vẫn dùng được bảng công việc, nhưng cuộ
 Mở http://localhost:5173 để dùng ứng dụng. Trang http://localhost:5173/status cho biết thành phần nào đang chạy.
 (Nhớ mở Docker Desktop trước. PostgreSQL của dự án chạy ở cổng **5433**.)
 Tài liệu API (Swagger): http://localhost:8000/docs
+
+## Nhận dạng giọng nói (chọn bộ trong `backend/.env`)
+
+| Biến | Ý nghĩa |
+| --- | --- |
+| `STT_PROVIDER` | `elevenlabs` (đang dùng, cần `ELEVENLABS_API_KEY`), `gemini` (dùng `GEMINI_API_KEY`) hoặc `local` (Whisper trên máy, không gửi âm thanh ra ngoài) |
+| `STT_FALLBACK_LOCAL` | `true` = dịch vụ đám mây lỗi thì tự chạy Whisper trên máy |
+| `STT_KEYTERMS` | `true` = gửi tên + biệt danh thành viên làm từ khóa gợi ý (ElevenLabs, +20% phí) |
+| `ELEVENLABS_STT_MODEL` / `GEMINI_STT_MODEL` | Mô hình cụ thể, mặc định `scribe_v3` / `gemini-3.5-transcribe` |
+
+Chi tiết và số liệu so sánh: `docs/GIAI_THICH_GIAI_DOAN_3.md` mục 9. Đổi `.env` xong phải **khởi động lại Worker AI**.
 
 ## Tóm tắt bằng AI (Giai đoạn 4)
 

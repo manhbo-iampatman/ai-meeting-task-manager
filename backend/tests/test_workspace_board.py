@@ -217,3 +217,54 @@ def test_websocket_requires_membership(client):
         client.post(f"/api/boards/{board_id}/tasks", json={"column_id": col, "title": "Mới"}, headers=auth(owner))
         msg = s.receive_json()
         assert msg["type"] == "board_updated" and msg["board_id"] == board_id
+
+
+def test_invite_by_email_requires_acceptance(client):
+    """Mời bằng email: chưa vào nhóm ngay → người nhận thấy thông báo, bấm Chấp nhận mới vào nhóm."""
+    owner, ws = _setup(client)
+    lan = register(client, "lan@example.com", "Trần Thị Lan")
+    minh = register(client, "minh@example.com", "Lê Quang Minh")
+
+    # 1. Trưởng nhóm gửi lời mời cho Lan → Lan CHƯA phải thành viên, hiện ở `pending_invites`
+    r_inv = client.post(f"/api/workspaces/{ws['id']}/members", json={"email": "LAN@example.com"}, headers=auth(owner))
+    assert r_inv.status_code == 201
+    detail = r_inv.json()
+    assert len(detail["members"]) == 1
+    assert len(detail["pending_invites"]) == 1
+    assert detail["pending_invites"][0]["user"]["email"] == "lan@example.com"
+
+    # Gửi trùng lần nữa khi đang chờ → 409
+    assert (
+        client.post(f"/api/workspaces/{ws['id']}/members", json={"email": "lan@example.com"}, headers=auth(owner)).status_code
+        == 409
+    )
+    assert client.get(f"/api/workspaces/{ws['id']}", headers=auth(lan)).status_code == 404
+
+    # 2. Lan mở Thông báo → thấy `workspace_invite`, bấm Chấp nhận → vào nhóm, trưởng nhóm nhận `invite_accepted`
+    lan_notes = client.get("/api/notifications", headers=auth(lan)).json()["items"]
+    assert len(lan_notes) == 1 and lan_notes[0]["type"] == "workspace_invite"
+    inv_id = lan_notes[0]["id"]
+
+    r_acc = client.post(f"/api/notifications/{inv_id}/accept", headers=auth(lan))
+    assert r_acc.status_code == 200 and r_acc.json()["workspace_id"] == ws["id"]
+
+    ws_after = client.get(f"/api/workspaces/{ws['id']}", headers=auth(owner)).json()
+    assert len(ws_after["members"]) == 2
+    assert ws_after["pending_invites"] == []
+
+    owner_notes = client.get("/api/notifications", headers=auth(owner)).json()["items"]
+    assert any(n["type"] == "invite_accepted" and n["payload"]["actor_name"] == "Trần Thị Lan" for n in owner_notes)
+
+    # 3. Mời Minh nhưng Minh bấm Từ chối → không vào nhóm, `pending_invites` tự trống
+    client.post(f"/api/workspaces/{ws['id']}/members", json={"email": "minh@example.com"}, headers=auth(owner))
+    minh_inv_id = client.get("/api/notifications", headers=auth(minh)).json()["items"][0]["id"]
+    assert client.post(f"/api/notifications/{minh_inv_id}/decline", headers=auth(minh)).status_code == 200
+    assert client.get(f"/api/workspaces/{ws['id']}", headers=auth(minh)).status_code == 404
+    assert client.get(f"/api/workspaces/{ws['id']}", headers=auth(owner)).json()["pending_invites"] == []
+
+    # 4. Mời lại Minh sau khi từ chối vẫn được, và trưởng nhóm có thể tự Hủy lời mời
+    r_re = client.post(f"/api/workspaces/{ws['id']}/members", json={"email": "minh@example.com"}, headers=auth(owner))
+    assert r_re.status_code == 201
+    cancel_id = r_re.json()["pending_invites"][0]["id"]
+    assert client.delete(f"/api/workspaces/{ws['id']}/invites/{cancel_id}", headers=auth(owner)).status_code == 204
+    assert client.get(f"/api/workspaces/{ws['id']}", headers=auth(owner)).json()["pending_invites"] == []

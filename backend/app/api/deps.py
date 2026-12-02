@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token_claims, verify_password_version
 from app.models import Board, BoardColumn, Task, User, Workspace, WorkspaceMember
 
 bearer = HTTPBearer(auto_error=False)
@@ -25,9 +25,12 @@ def get_current_user(
 ) -> User:
     if creds is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Chưa đăng nhập")
-    user_id = decode_access_token(creds.credentials)
-    user = db.get(User, user_id) if user_id else None
-    if user is None:
+    claims = decode_access_token_claims(creds.credentials)
+    if claims is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn")
+    user_id, pv = claims
+    user = db.get(User, user_id)
+    if user is None or not verify_password_version(pv, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn")
     return user
 
@@ -58,16 +61,21 @@ def require_owner(m: WorkspaceMember) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Chỉ trưởng nhóm được làm thao tác này")
 
 
-def get_workspace_for_member(db: Session, workspace_id: int, user: User) -> tuple[Workspace, WorkspaceMember]:
-    m = get_membership(db, workspace_id, user)
-    return m.workspace, m
+def _has_membership(db: Session, workspace_id: int, user: User) -> bool:
+    return (
+        db.scalar(
+            select(WorkspaceMember.workspace_id).where(
+                WorkspaceMember.workspace_id == workspace_id, WorkspaceMember.user_id == user.id
+            )
+        )
+        is not None
+    )
 
 
 def get_board_for_member(db: Session, board_id: int, user: User) -> Board:
     board = db.get(Board, board_id)
-    if board is None:
+    if board is None or not _has_membership(db, board.workspace_id, user):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy bảng")
-    get_membership(db, board.workspace_id, user)
     return board
 
 
@@ -75,7 +83,9 @@ def get_column_for_member(db: Session, column_id: int, user: User) -> BoardColum
     col = db.get(BoardColumn, column_id)
     if col is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy cột")
-    get_board_for_member(db, col.board_id, user)
+    board = db.get(Board, col.board_id)
+    if board is None or not _has_membership(db, board.workspace_id, user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy cột")
     return col
 
 
@@ -83,7 +93,9 @@ def get_task_for_member(db: Session, task_id: int, user: User) -> tuple[Task, Bo
     task = db.get(Task, task_id)
     if task is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy công việc")
-    board = get_board_for_member(db, task.board_id, user)
+    board = db.get(Board, task.board_id)
+    if board is None or not _has_membership(db, board.workspace_id, user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy công việc")
     return task, board
 
 

@@ -1,5 +1,5 @@
 import { isAxiosError } from 'axios'
-import type { Priority } from '../api/types'
+import type { MeetingStatus, Priority } from '../api/types'
 
 /** Lấy thông báo lỗi dễ đọc từ response của backend. */
 export function errorMessage(err: unknown, fallback = 'Đã có lỗi xảy ra'): string {
@@ -13,7 +13,10 @@ export function errorMessage(err: unknown, fallback = 'Đã có lỗi xảy ra')
       if (msg.includes('at least')) return 'Giá trị quá ngắn'
       return msg
     }
-    if (!err.response) return 'Không kết nối được máy chủ'
+    if (!err.response) return 'Không kết nối được máy chủ — kiểm tra mạng rồi thử lại'
+    // Lỗi 5xx không kèm lý do: backend đang tắt nên lớp trung gian (Vite / Ngrok) trả lỗi thay, hoặc backend
+    // lỗi bất ngờ. Trước 02/12 rơi xuống câu chung "Đã có lỗi xảy ra" (người dùng thử thật không biết vì sao)
+    if (err.response.status >= 500) return 'Máy chủ chưa phản hồi được (đang tắt hoặc gặp lỗi) — thử lại sau ít phút'
   }
   return fallback
 }
@@ -73,4 +76,49 @@ export function formatBytes(n: number | null | undefined): string {
   if (!n) return ''
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`
   return `${(n / 1024 / 1024).toFixed(1)} MB`
+}
+
+/**
+ * Sao chép văn bản an toàn: ưu tiên Clipboard API (HTTPS/localhost),
+ * tự chuyển sang textarea + execCommand('copy') khi chạy qua HTTP mạng LAN.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Dự phòng bên dưới nếu Clipboard API bị chặn hoặc không khả dụng
+    }
+  }
+  if (typeof document === 'undefined' || !document.body) return false
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.setAttribute('readonly', '')
+  ta.style.position = 'fixed'
+  ta.style.top = '0'
+  ta.style.left = '0'
+  ta.style.width = '1px'
+  ta.style.height = '1px'
+  ta.style.opacity = '0'
+  ta.style.pointerEvents = 'none'
+  document.body.appendChild(ta)
+  try {
+    ta.focus({ preventScroll: true })
+    ta.select()
+    ta.setSelectionRange(0, text.length)
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    ta.remove()
+  }
+}
+
+/**
+ * Đã bấm Tóm tắt nhưng việc còn XẾP HÀNG chờ worker (worker đang bận cuộc họp khác / chưa bật).
+ * Bấm Tóm tắt là trạng thái đổi ngay sang `summarizing` với tiến độ 0; worker nhận việc mới đặt tiến độ ≥ 5.
+ */
+export function isSummaryQueued(status: MeetingStatus, progress?: number): boolean {
+  return status === 'summarizing' && progress === 0
 }

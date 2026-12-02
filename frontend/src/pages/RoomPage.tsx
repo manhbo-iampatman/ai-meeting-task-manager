@@ -3,9 +3,12 @@ import { Link, useNavigate, useParams, useSearchParams, type NavigateFunction } 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PreJoin, type LocalUserChoices } from '@livekit/components-react'
 import '@livekit/components-styles'
-import { ArrowLeft, ArrowRight, Video } from 'lucide-react'
+import { ArrowLeft, ArrowRight, AudioLines, Video } from 'lucide-react'
 import { getOpenRoom, getRoom, getWorkspace, joinRoom, openRoom } from '../api/endpoints'
+import { DeviceBlockedHelp } from '../components/DeviceBlockedHelp'
 import { Button, ErrorText, Spinner } from '../components/ui'
+import { unlockRecordingAudioContext } from '../lib/audioUnlock'
+import { SYSTEM_BLOCKED_MESSAGE, deviceErrorMessage, isPermissionDenied, useDevicePermission } from '../lib/devicePermission'
 import { hasUnsentAudio } from '../lib/roomTrackUploader'
 import { errorMessage } from '../lib/utils'
 import { useAuth } from '../stores/auth'
@@ -19,9 +22,8 @@ import { useCall, type CallSession } from '../stores/call'
  * không có trang MeetFlow nào → chèn trang nhóm vào phía sau rồi mới tới phòng.
  */
 function enterCall(navigate: NavigateFunction, session: CallSession) {
-  useCall.getState().start(session)
   const roomUrl = `/room/${session.code}`
-  // React Router đánh số các trang đã mở trong tab này: idx 0 = trang đầu tiên
+  // Đổi địa chỉ sang `/room/<mã>` trước để màn hình chờ (`PreJoin`) gỡ ra và nhả mic trước khi `LiveKitRoom` mở mic mới
   const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0
   if (idx === 0) {
     navigate(`/workspaces/${session.room.workspace_id}`, { replace: true })
@@ -29,7 +31,13 @@ function enterCall(navigate: NavigateFunction, session: CallSession) {
   } else if (window.location.pathname !== roomUrl) {
     navigate(roomUrl, { replace: true }) // /room/new → địa chỉ thật của phòng (thay chỗ, không thêm bước)
   }
+  useCall.getState().start(session)
 }
+
+/** Nhận diện các driver micro ảo trên Windows thường phát ra tín hiệu câm (0 dB) khi không stream. */
+const VIRTUAL_MIC_RE = /steam streaming|stereo mix|vb-audio|virtual audio|cable output|voicemeeter/i
+
+type PreferredMic = { virtualDeviceIds: string[]; realDeviceId: string }
 
 /** Đang họp ở phòng khác → chưa cho vào phòng này (mỗi lúc chỉ họp một phòng). */
 function OtherCallNotice({ other }: { other: CallSession }) {
@@ -87,9 +95,9 @@ function EndedView({ code, kicked }: { code: string; kicked: boolean }) {
           </Link>
         )}
         {room?.status === 'open' && (
-          <a href={`/room/${code}`}>
-            <Button variant="secondary">Vào lại phòng</Button>
-          </a>
+          <Button variant="secondary" onClick={() => useCall.getState().clearEnded()}>
+            Vào lại phòng
+          </Button>
         )}
         {room && (
           <Link to={`/workspaces/${room.workspace_id}`} className="text-sm text-brand-600 hover:underline">
@@ -127,6 +135,131 @@ function Lobby({
   onSubmit: (choices: LocalUserChoices) => void
 }) {
   const me = useAuth((s) => s.user)!
+  const noiseSuppression = useCall((s) => s.noiseSuppression)
+  const setNoiseSuppression = useCall((s) => s.setNoiseSuppression)
+  const [preferredMic, setPreferredMic] = useState<PreferredMic | null>(null)
+  const insecureContext = typeof window !== 'undefined' && !window.isSecureContext
+
+  // ---- Trình duyệt đang CHẶN mic / camera (người dùng đã bấm "Chặn") → chỉ chỗ bật lại ----
+  const micPerm = useDevicePermission('microphone')
+  const camPerm = useDevicePermission('camera')
+  const [micDeniedErr, setMicDeniedErr] = useState(false) // trình duyệt không hỏi được quyền → dựa vào lỗi
+  const [camDeniedErr, setCamDeniedErr] = useState(false)
+  // Mic bật sẵn nên bị chặn là báo ngay; camera tắt sẵn nên chỉ báo khi người dùng thử bật mà bị chặn
+  const micBlocked = !insecureContext && (micPerm === 'denied' || (micPerm !== 'granted' && micDeniedErr))
+  const camBlocked = !insecureContext && camDeniedErr && camPerm !== 'granted'
+  const onPreviewError = (e: Error) => {
+    if (isPermissionDenied(e) && (micPerm === 'granted' || camPerm === 'granted') && micPerm !== 'denied' && camPerm !== 'denied') {
+      // Trình duyệt đã cho phép mà vẫn bị từ chối → hệ điều hành đang chặn trình duyệt
+      onDeviceError(SYSTEM_BLOCKED_MESSAGE)
+      return
+    }
+    if (isPermissionDenied(e)) {
+      // Lỗi không nói rõ thiết bị nào → hỏi trình duyệt; không hỏi được thì đoán là mic (mặc định bật)
+      if (camPerm === 'denied' && micPerm !== 'denied') setCamDeniedErr(true)
+      else setMicDeniedErr(true)
+      onDeviceError('')
+      return
+    }
+    onDeviceError(deviceErrorMessage(e))
+  }
+
+  useEffect(() => {
+    // Tải trước gói giao diện phòng họp trong lúc người dùng xem trước mic / cam ở màn hình chờ
+    void import('../components/room/ActiveCall')
+  }, [])
+
+  useEffect(() => {
+    const media = navigator.mediaDevices
+    if (!media?.enumerateDevices) return
+    let cancelled = false
+    let pollTimer: number | null = null
+    let permStatus: PermissionStatus | null = null
+
+    const stopPolling = () => {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer)
+        pollTimer = null
+      }
+    }
+
+    const checkDevices = () => {
+      void media
+        .enumerateDevices()
+        .then((devices) => {
+          if (cancelled) return
+          const inputs = devices.filter((d) => d.kind === 'audioinput' && d.label)
+          if (inputs.length === 0) return
+          // Đã thấy tên micro (người dùng đã cấp quyền) → dừng hỏi định kỳ, chỉ theo dõi khi cắm/rút thiết bị
+          stopPolling()
+          const defaultDev = inputs.find((d) => d.deviceId === 'default') ?? inputs[0]
+          if (defaultDev && VIRTUAL_MIC_RE.test(defaultDev.label)) {
+            const real = inputs.find(
+              (d) => d.deviceId !== 'default' && d.deviceId !== 'communications' && !VIRTUAL_MIC_RE.test(d.label),
+            )
+            if (real) {
+              const virtualDeviceIds = inputs.filter((d) => VIRTUAL_MIC_RE.test(d.label)).map((d) => d.deviceId)
+              setPreferredMic({
+                virtualDeviceIds,
+                realDeviceId: real.deviceId,
+              })
+              return
+            }
+          }
+          setPreferredMic(null)
+        })
+        .catch(() => {})
+    }
+
+    checkDevices()
+    pollTimer = window.setInterval(checkDevices, 1000)
+    media.addEventListener?.('devicechange', checkDevices)
+
+    if (navigator.permissions?.query) {
+      try {
+        void navigator.permissions
+          .query({ name: 'microphone' as PermissionName })
+          .then((status) => {
+            if (cancelled) return
+            permStatus = status
+            status.addEventListener('change', checkDevices)
+            if (status.state === 'granted') checkDevices()
+          })
+          .catch(() => {})
+      } catch {
+        // Một số trình duyệt không hỗ trợ truy vấn quyền microphone
+      }
+    }
+
+    return () => {
+      cancelled = true
+      stopPolling()
+      media.removeEventListener?.('devicechange', checkDevices)
+      permStatus?.removeEventListener('change', checkDevices)
+    }
+  }, [])
+
+  const handleSubmit = (choices: LocalUserChoices) => {
+    // Mở khóa AudioContext NGAY ĐỒNG BỘ trong thao tác bấm "Vào phòng" (trước mọi await mạng)
+    unlockRecordingAudioContext()
+    // Nếu Windows đang đặt mic mặc định là mic ảo câm (vd. Steam Streaming Microphone) — kể cả khi PreJoin đã tự điền
+    // mã hash riêng của mic ảo đó vào `choices.audioDeviceId` — tự chuyển sang mic vật lý thật (vd. Microphone Array).
+    const isVirtualOrDefault =
+      !choices.audioDeviceId ||
+      choices.audioDeviceId === 'default' ||
+      Boolean(preferredMic?.virtualDeviceIds.includes(choices.audioDeviceId))
+    const resolvedChoices =
+      choices.audioEnabled && isVirtualOrDefault && preferredMic
+        ? { ...choices, audioDeviceId: preferredMic.realDeviceId }
+        : choices
+    // Đang bị chặn thì vào phòng với mic / camera TẮT → nút trong phòng hiện đúng trạng thái
+    onSubmit({
+      ...resolvedChoices,
+      audioEnabled: resolvedChoices.audioEnabled && !micBlocked,
+      videoEnabled: resolvedChoices.videoEnabled && !camBlocked,
+    })
+  }
+
   return (
     <div className="mx-auto w-full max-w-xl px-4 py-8">
       <Link to={backTo} className="text-sm text-slate-500 hover:underline">
@@ -141,7 +274,16 @@ function Lobby({
         {subtitle} · bạn vào với tên <b>{me.full_name}</b>
       </p>
       {notices}
-      <div data-lk-theme="default" className="mf-prejoin mt-4 overflow-hidden rounded-2xl shadow-xl ring-1 ring-black/5">
+      {insecureContext && (
+        <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          Trình duyệt Chrome / Edge chặn micro trên kết nối HTTP không bảo mật (<code>{window.location.origin}</code>). Trên chính laptop này hãy mở{' '}
+          <b>http://localhost:5173</b>, hoặc dùng HTTPS (<code>npm run dev:lan</code> / Ngrok).
+        </p>
+      )}
+      <div
+        data-lk-theme="default"
+        className="mf-prejoin relative mt-4 rounded-2xl shadow-xl ring-1 ring-black/5 [&_.lk-device-menu]:z-50 [&_.lk-prejoin]:rounded-2xl [&_.lk-video-container]:overflow-hidden [&_.lk-video-container]:rounded-t-2xl"
+      >
         <PreJoin
           defaults={{ username: me.full_name, audioEnabled: true, videoEnabled: false }}
           persistUserChoices={false}
@@ -150,15 +292,60 @@ function Lobby({
           camLabel="Camera"
           userLabel="Tên"
           onValidate={() => !pending && !blocked}
-          onSubmit={onSubmit}
-          onError={(e) => onDeviceError(`Không mở được mic / camera: ${e.message}. Bạn vẫn vào phòng được, rồi bật lại sau.`)}
+          onSubmit={handleSubmit}
+          onError={onPreviewError}
         />
+      </div>
+      {micBlocked && (
+        <div className="mt-3">
+          <DeviceBlockedHelp device="micro" extra="Bạn vẫn vào phòng được để nghe; mic sẽ tắt cho tới khi bạn cho phép lại." />
+        </div>
+      )}
+      {camBlocked && (
+        <div className="mt-3">
+          <DeviceBlockedHelp device="camera" />
+        </div>
+      )}
+      <div className="glass mt-3 flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-slate-800">
+            <AudioLines className="size-4 shrink-0 text-brand-600" aria-hidden="true" />
+            <span>Khử ồn mạnh</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                noiseSuppression ? 'bg-brand-100 text-brand-700' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {noiseSuppression ? 'Đang bật' : 'Mặc định tắt'}
+            </span>
+          </div>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Tắt khi đeo tai nghe để giữ rõ phụ âm tiếng Việt không bị đục tiếng. Bật nếu ngồi chỗ ồn hoặc quạt to.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={noiseSuppression}
+          aria-label="Khử ồn mạnh"
+          onClick={() => setNoiseSuppression(!noiseSuppression)}
+          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+            noiseSuppression ? 'bg-brand-500' : 'bg-slate-300'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`inline-block size-5 rounded-full bg-white shadow-sm transition-transform ${
+              noiseSuppression ? 'translate-x-5' : 'translate-x-0.5'
+            }`}
+          />
+        </button>
       </div>
       <div className="mt-2">
         <ErrorText>{error}</ErrorText>
       </div>
       <p className="mt-3 text-xs text-slate-500">
-        Mic bật sẵn, camera tắt sẵn — đổi ngay ở trên nếu muốn. Nên đeo tai nghe để mic không thu lại tiếng người khác.
+        {micBlocked ? 'Camera tắt sẵn' : 'Mic bật sẵn, camera tắt sẵn'} — đổi ngay ở trên nếu muốn. Nên đeo tai nghe để mic không thu lại tiếng người khác.
       </p>
     </div>
   )
@@ -202,7 +389,14 @@ function NewRoomLobby() {
       qc.setQueryData(['room-info', res.room.code], res.room)
       qc.invalidateQueries({ queryKey: ['room', workspaceId] })
       // Vào thẳng phòng vừa mở (không phải qua màn hình chờ lần nữa), địa chỉ đổi sang /room/<mã>
-      enterCall(navigate, { code: res.room.code, token: res.token, choices, room: res.room })
+      enterCall(navigate, {
+        code: res.room.code,
+        token: res.token,
+        livekitUrl: res.livekit_url,
+        choices,
+        room: res.room,
+        noiseSuppression: useCall.getState().noiseSuppression,
+      })
     },
     onError: (e) => setMessage(errorMessage(e)),
   })
@@ -213,6 +407,8 @@ function NewRoomLobby() {
   useEffect(() => {
     if (existing && checked && !busy) navigate(`/room/${existing.code}`, { replace: true })
   }, [existing, checked, busy, navigate])
+
+  if (create.isSuccess && active) return null
 
   if (!valid || error) {
     return (
@@ -270,7 +466,14 @@ function ExistingRoom({ code }: { code: string }) {
       setJoinError('')
       qc.setQueryData(['room-info', code], res.room)
       if (res.joined_workspace) qc.invalidateQueries({ queryKey: ['workspaces'] })
-      enterCall(navigate, { code, token: res.token, choices, room: res.room })
+      enterCall(navigate, {
+        code,
+        token: res.token,
+        livekitUrl: res.livekit_url,
+        choices,
+        room: res.room,
+        noiseSuppression: useCall.getState().noiseSuppression,
+      })
     },
     onError: (e) => {
       setJoinError(errorMessage(e))

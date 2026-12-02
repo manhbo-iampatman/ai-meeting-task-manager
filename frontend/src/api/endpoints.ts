@@ -1,6 +1,7 @@
 // Tất cả lời gọi API gom về 1 chỗ: component chỉ gọi hàm, không cần nhớ URL.
 import { api } from './client'
 import type {
+  AuthConfig,
   BoardBrief,
   BoardDetail,
   Column,
@@ -29,11 +30,15 @@ import type {
 const data = <T,>(p: Promise<{ data: T }>) => p.then((r) => r.data)
 
 // ---- Xác thực ----
+export const getAuthConfig = () => data(api.get<AuthConfig>('/auth/config'))
 export const register = (body: { email: string; password: string; full_name: string }) =>
   data(api.post<TokenResponse>('/auth/register', body))
 export const login = (body: { email: string; password: string }) =>
   data(api.post<TokenResponse>('/auth/login', body))
-export const updateMe = (body: { full_name?: string }) => data(api.patch<User>('/auth/me', body))
+export const loginWithGoogle = (payload: { credential?: string; access_token?: string }) =>
+  data(api.post<TokenResponse>('/auth/google', payload))
+export const updateMe = (body: { full_name?: string; avatar_url?: string | null }) =>
+  data(api.patch<User>('/auth/me', body))
 
 // ---- Nhóm ----
 export const listWorkspaces = () => data(api.get<WorkspaceSummary[]>('/workspaces'))
@@ -86,10 +91,16 @@ export const deleteComment = (id: number) => api.delete(`/comments/${id}`)
 export const myTasks = (includeDone = false) =>
   data(api.get<MyTask[]>('/me/tasks', { params: { include_done: includeDone } }))
 
-// ---- Thông báo ----
+// ---- Thông báo & lời mời vào nhóm ----
 export const listNotifications = () => data(api.get<NotificationList>('/notifications'))
 export const markNotificationRead = (id: number) => data(api.post<Notification>(`/notifications/${id}/read`))
 export const markAllRead = () => api.post('/notifications/read-all')
+export const acceptInvite = (notificationId: number) =>
+  data(api.post<{ ok: boolean; workspace_id: number }>(`/notifications/${notificationId}/accept`))
+export const declineInvite = (notificationId: number) =>
+  data(api.post<{ ok: boolean }>(`/notifications/${notificationId}/decline`))
+export const cancelInvite = (workspaceId: number, inviteId: number) =>
+  api.delete(`/workspaces/${workspaceId}/invites/${inviteId}`)
 
 // ---- Cuộc họp ----
 export const listMeetings = (workspaceId: number) =>
@@ -132,6 +143,8 @@ export const claimName = (workspaceId: number, key: string) =>
 export const undoClaim = (claimId: number) => data(api.post<NameClaim>(`/name-claims/${claimId}/undo`))
 export const updateTranscript = (id: number, segments: Segment[]) =>
   data(api.put<MeetingDetail>(`/meetings/${id}/transcript`, { segments }))
+/** Nhờ Gemini Flash-Lite rà lỗi chính tả & thuật ngữ tiếng Anh trên bản ghi (thủ công, giữ nguyên người nói & mốc thời gian). */
+export const polishTranscript = (id: number) => data(api.post<MeetingDetail>(`/meetings/${id}/polish-transcript`))
 /** Online Meeting: đưa ghi âm đến muộn của một người vào bản ghi (khi bản ghi đã sửa tay / đã tóm tắt). */
 export const mergeLateTrack = (meetingId: number, trackId: number) =>
   data(api.post<MeetingDetail>(`/meetings/${meetingId}/tracks/${trackId}/merge`))

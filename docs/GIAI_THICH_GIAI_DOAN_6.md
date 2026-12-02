@@ -385,7 +385,7 @@ Sau khi thử trên laptop + điện thoại: bản đầu dùng nguyên khung c
 - Kéo ô (giả lập sự kiện con trỏ): ô dịch đúng quãng kéo; chạm không kéo → phóng to.
 - Wake Lock được xin đúng lúc vào phòng (khung thử của công cụ lập trình từ chối → code bỏ qua êm). Không có lỗi mới trong console; `tsc` + build đạt, LiveKit vẫn nằm ở gói tải riêng.
 
-**Chưa thử trên thiết bị thật:** vuốt Quay lại trên điện thoại, kéo ô bằng ngón tay, màn hình có thật sự không tự tắt khi họp lâu, mất mạng lúc đang thu nhỏ.
+**Đã thử trên điện thoại thật (22/11/2026):** vuốt Quay lại → cuộc họp thu nhỏ thành ô nổi, kéo ô bằng ngón tay mượt, màn hình giữ sáng không tự tắt. **Còn chưa thử:** mất mạng lúc đang thu nhỏ.
 
 ---
 
@@ -393,7 +393,7 @@ Sau khi thử trên laptop + điện thoại: bản đầu dùng nguyên khung c
 
 - **"Sao không dùng Google Meet rồi tải ghi âm lên?"** Vẫn được — tải file là nguồn thứ nhất. Họp trong app thêm được thứ Meet không cho: *ai nói câu nào* gắn với đúng tài khoản trong nhóm, nên việc "để em làm" được giao tự động.
 - **"Em tự viết gọi video à?"** Không. Phần truyền hình / tiếng dùng LiveKit (mã nguồn mở). Phần em làm: cấp quyền vào phòng, vòng đời phòng, ghi âm theo người với mốc thời gian chung, gửi từng khúc chịu được rớt mạng, ghép bản ghi, lọc tiếng vọng, giao việc cho người nói.
-- **"Ghi âm có xin phép không?"** Chỉ chủ phòng / trưởng nhóm bật được; mọi người thấy chấm đỏ và dòng thông báo; người vào sau được báo ngay ở màn hình chờ; tắt mic thì không ghi. Ghi âm lưu trên máy chủ của nhóm, Whisper chạy tại chỗ.
+- **"Ghi âm có xin phép không?"** Chỉ chủ phòng / trưởng nhóm bật được; mọi người thấy chấm đỏ và dòng thông báo; người vào sau được báo ngay ở màn hình chờ; tắt mic thì không ghi. Ghi âm lưu trên máy chủ của nhóm; bước chuyển giọng nói thành chữ mặc định gửi sang dịch vụ đám mây (ElevenLabs), muốn giữ âm thanh hoàn toàn trên máy thì đặt `STT_PROVIDER=local` (Whisper chạy tại chỗ).
 - **"Đồng hồ các máy lệch nhau thì sao?"** Không dùng đồng hồ của trình duyệt; máy chủ đóng dấu giờ khi mỗi máy ghi bắt đầu.
 - **"Chủ phòng rớt mạng thì ai tắt được phòng?"** Trưởng nhóm luôn tắt được. Ngoài ra chủ phòng vắng quá 1 phút thì quyền tự chuyển cho người vào sớm nhất còn lại; mọi người rời hết thì phòng tự đóng sau 30 giây.
 - **"Đang họp mà bấm sang trang khác (hoặc vuốt Quay lại) thì sao?"** Cuộc họp không tắt mà thu nhỏ thành ô ở góc, ghi âm vẫn chạy — vì kết nối được giữ ở cấp ứng dụng chứ không nằm trong trang phòng họp. Chạm vào ô là về lại toàn màn hình.

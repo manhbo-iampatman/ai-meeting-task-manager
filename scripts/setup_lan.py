@@ -129,7 +129,14 @@ def main() -> None:
         header="# Docker Compose đọc file này. Do scripts/setup_lan.py tạo — KHÔNG commit.",
     )
     if backend_env.exists():
-        update_env(backend_env, {"LIVEKIT_API_KEY": key, "LIVEKIT_API_SECRET": secret})
+        update_env(
+            backend_env,
+            {
+                "LIVEKIT_URL": "http://localhost:7880",
+                "LIVEKIT_API_KEY": key,
+                "LIVEKIT_API_SECRET": secret,
+            },
+        )
     else:
         print("! Chưa có backend/.env — hãy copy từ backend/.env.example rồi chạy lại script này.")
 

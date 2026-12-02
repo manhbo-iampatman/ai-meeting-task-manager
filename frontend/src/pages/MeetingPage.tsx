@@ -8,6 +8,7 @@ import {
   getMeetingAudioUrl,
   getWorkspace,
   mergeLateTrack,
+  polishTranscript,
   retryMeeting,
   summarizeMeeting,
   updateMeeting,
@@ -19,24 +20,52 @@ import MeetingStatusBadge from '../components/meeting/MeetingStatusBadge'
 import { SourceLabel } from '../components/meeting/SourceIcon'
 import SummaryView from '../components/meeting/SummaryView'
 import TranscriptView from '../components/meeting/TranscriptView'
-import { Button, ErrorText, Spinner } from '../components/ui'
+import { Button, ErrorText, FIELD, Spinner } from '../components/ui'
 import { useWorkspaceSocket } from '../hooks/useWorkspaceSocket'
-import { errorMessage, formatBytes, formatClock, formatDate, formatDateTime } from '../lib/utils'
+import { describeSttModel } from '../lib/sttModel'
+import { copyText, errorMessage, formatBytes, formatClock, formatDate, formatDateTime, isSummaryQueued } from '../lib/utils'
 
 const PROCESSING = new Set(['queued', 'transcribing', 'summarizing'])
 
 /** Các bước xử lý — hiển thị dạng "đường đi" để người dùng biết hệ thống đang ở đâu. */
+/** Dòng "Nhận dạng giọng nói" trong thẻ thông tin cuộc họp; báo rõ khi phải dùng Whisper dự phòng. */
+function SttModelRow({ raw, online }: { raw: string; online: boolean }) {
+  const info = describeSttModel(raw)
+  return (
+    <>
+      <div className="flex justify-between gap-2">
+        <dt className="shrink-0">Nhận dạng</dt>
+        <dd className="truncate text-right" title={raw}>
+          {info.label}
+          {info.where && <span className="text-slate-400"> · {info.where}</span>}
+        </dd>
+      </div>
+      {info.fallbackFrom && (
+        <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+          {info.fallbackFrom} bị lỗi lúc xử lý (mất mạng, quá tải hoặc hết hạn mức) nên{' '}
+          {online ? 'ghi âm của ít nhất một người đã được' : 'đã được'} nhận dạng bằng Whisper trên máy làm dự phòng —{' '}
+          {online ? 'phần đó' : 'bản ghi'} có thể kém chính xác hơn.
+        </p>
+      )}
+    </>
+  )
+}
+
 function Pipeline({ m }: { m: MeetingDetail }) {
-  const [waitedLong, setWaitedLong] = useState(false)
+  // Đang chờ worker nhận việc: chờ chuyển giọng nói (`queued`) hoặc đã bấm Tóm tắt nhưng còn xếp hàng
+  const summaryQueued = isSummaryQueued(m.status, m.progress)
+  const waitingForWorker = m.status === 'queued' || summaryQueued
+  const phase = waitingForWorker ? 'waiting' : m.status
+  const [waitedPhase, setWaitedPhase] = useState<string | null>(null)
+  const waitedLong = waitedPhase === phase
   useEffect(() => {
-    setWaitedLong(false)
-    // Đứng ở hàng đợi quá 15 giây → có thể worker chưa chạy.
-    // AI tóm tắt quá 20 giây (bình thường 3–20 giây) → có thể Gemini đang quá tải.
-    const ms = m.status === 'queued' ? 15000 : m.status === 'summarizing' ? 20000 : 0
+    // Chờ worker quá 15 giây → có thể worker đang bận / chưa chạy.
+    // AI ĐÃ BẮT ĐẦU tóm tắt mà quá 20 giây (bình thường 3–20 giây) → có thể Gemini đang quá tải.
+    const ms = phase === 'waiting' ? 15000 : phase === 'summarizing' ? 20000 : 0
     if (!ms) return
-    const t = setTimeout(() => setWaitedLong(true), ms)
+    const t = setTimeout(() => setWaitedPhase(phase), ms)
     return () => clearTimeout(t)
-  }, [m.status])
+  }, [phase])
 
   const hasTranscript = m.status === 'transcribed' || m.status === 'summarizing' || m.status === 'review'
   const online = m.source_type === 'online'
@@ -57,8 +86,8 @@ function Pipeline({ m }: { m: MeetingDetail }) {
         m.source_type === 'text'
           ? 'Bản ghi (văn bản có sẵn)'
           : online
-            ? 'Chuyển giọng nói → văn bản, lần lượt từng người (Whisper), ghép theo thời gian'
-            : 'Chuyển giọng nói → văn bản (Whisper)',
+            ? 'Chuyển giọng nói → văn bản, lần lượt từng người, ghép theo thời gian'
+            : 'Chuyển giọng nói → văn bản',
       state: m.status === 'transcribing' ? 'active' : hasTranscript ? 'done' : m.status === 'failed' ? 'error' : 'idle',
     },
     {
@@ -90,7 +119,9 @@ function Pipeline({ m }: { m: MeetingDetail }) {
       {m.status === 'transcribing' && (
         <div className="mt-5">
           <div className="mb-1 flex justify-between text-xs text-slate-600">
-            <span>Đang nhận dạng giọng nói trên GPU…</span>
+            {/* Bộ nhận dạng chọn trong backend/.env (ElevenLabs / Gemini / Whisper) → ghi chung chung;
+                làm xong thì thẻ "Thông tin" ghi đúng bộ đã dùng */}
+            <span>Đang nhận dạng giọng nói…</span>
             <span>{m.progress}%</span>
           </div>
           <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
@@ -99,7 +130,13 @@ function Pipeline({ m }: { m: MeetingDetail }) {
           <p className="mt-2 text-xs text-slate-500">Bạn có thể rời trang này — hệ thống vẫn xử lý và tự cập nhật khi xong.</p>
         </div>
       )}
-      {m.status === 'summarizing' && (
+      {summaryQueued && (
+        <p className="mt-5 text-xs text-slate-600">
+          <Hourglass className="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />
+          Đang chờ đến lượt tóm tắt…
+        </p>
+      )}
+      {m.status === 'summarizing' && !summaryQueued && (
         <div className="mt-5">
           <div className="mb-1 flex justify-between text-xs text-slate-600">
             <span>AI đang đọc bản ghi để viết biên bản và tách đầu việc…</span>
@@ -121,10 +158,10 @@ function Pipeline({ m }: { m: MeetingDetail }) {
           )}
         </div>
       )}
-      {m.status === 'queued' && waitedLong && (
+      {waitingForWorker && waitedLong && (
         <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          Đứng chờ hơi lâu? Có thể <b>worker AI chưa chạy</b>. Mở terminal trong thư mục <code>backend</code> và chạy{' '}
-          <code className="rounded bg-amber-100 px-1">python -m app.workers.worker</code>
+          Chờ hơi lâu? <b>Worker AI</b> có thể đang bận xử lý cuộc họp khác, hoặc chưa được bật. Nếu chưa bật: mở terminal
+          trong thư mục <code>backend</code> và chạy <code className="rounded bg-amber-100 px-1">python -m app.workers.worker</code>
         </p>
       )}
     </div>
@@ -136,6 +173,14 @@ export default function MeetingPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const audioRef = useRef<HTMLAudioElement>(null)
+  const [copied, setCopied] = useState(false)
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+    }
+  }, [])
 
   const { data: m, isLoading, error } = useQuery({
     queryKey: ['meeting', id],
@@ -146,14 +191,30 @@ export default function MeetingPage() {
       return d && (PROCESSING.has(d.status) || (d.source_type === 'online' && d.status === 'uploaded')) ? 5000 : false
     },
   })
+  // Khóa phiên bản âm thanh: chỉ đổi khi file ghi âm thực sự đổi (remux .webm xong, hoàn tất nhận dạng,
+  // hoặc trộn thêm ghi âm người đến muộn) — không nạp lại khi chỉ sửa chữ / tóm tắt / duyệt thẻ.
+  const audioReady = m
+    ? m.status === 'transcribed' || m.status === 'summarizing' || m.status === 'review' || m.status === 'done'
+    : false
+  const mergedTracksKey = (m?.tracks ?? [])
+    .filter((t) => t.merged)
+    .map((t) => t.id)
+    .sort((a, b) => a - b)
+    .join(',')
+  const audioVersion = m
+    ? `${audioReady ? 1 : 0}:${m.audio_size ?? 0}:${m.duration_sec ?? m.transcript?.duration_sec ?? 0}:${mergedTracksKey}`
+    : ''
   // Link nghe lại ghi âm kèm "vé" riêng (hết hạn sau 12 giờ). Giữ nguyên link suốt lúc xem trang
-  // (staleTime: Infinity): đổi link giữa chừng thì thẻ <audio> sẽ phát lại từ đầu.
+  // (staleTime: Infinity), chỉ cấp lại khi `audioVersion` đổi để <audio> nạp bản đã remux / trộn mới.
   const { data: audioUrl } = useQuery({
-    queryKey: ['meeting-audio', id],
+    queryKey: ['meeting-audio', id, audioVersion],
     queryFn: () => getMeetingAudioUrl(id),
     enabled: !!m?.has_audio,
     staleTime: Infinity,
   })
+  const audioSrc = audioUrl
+    ? `${audioUrl}${audioUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(audioVersion)}`
+    : undefined
   const live = useWorkspaceSocket(m?.workspace_id)
   // Thành viên + bảng của nhóm: để chọn người làm và chọn bảng khi duyệt đầu việc (GĐ5)
   const { data: ws } = useQuery({
@@ -169,8 +230,28 @@ export default function MeetingPage() {
   const retry = useMutation({ mutationFn: () => retryMeeting(id), onSuccess: setData })
   const summarize = useMutation({ mutationFn: () => summarizeMeeting(id), onSuccess: setData })
   const rename = useMutation({ mutationFn: (title: string) => updateMeeting(id, { title }), onSuccess: setData })
+  // Đổi ngày họp (B9): máy chủ tự tính lại hạn chót của đầu việc CHƯA đẩy lên bảng; việc đã lên bảng giữ nguyên
+  const [dateDraft, setDateDraft] = useState<string | null>(null)
+  const [dateNotice, setDateNotice] = useState<string | null>(null)
+  const changeDate = useMutation({
+    mutationFn: (meeting_date: string) => updateMeeting(id, { meeting_date }),
+    onSuccess: (d) => {
+      const before = new Map((m?.extracted_tasks ?? []).map((t) => [t.id, t.due_date]))
+      const recalculated = d.extracted_tasks.filter((t) => before.has(t.id) && before.get(t.id) !== t.due_date).length
+      const onBoard = d.extracted_tasks.filter((t) => t.status === 'accepted' && t.due_date).length
+      const parts = [`Đã đổi ngày họp sang ${formatDate(d.meeting_date)}.`]
+      if (recalculated > 0) parts.push(`Đã tính lại hạn chót cho ${recalculated} đầu việc chưa đẩy lên bảng.`)
+      if (onBoard > 0) parts.push(`${onBoard} việc đã lên bảng giữ nguyên hạn cũ — sửa trên bảng nếu cần.`)
+      setDateNotice(parts.join(' '))
+      setDateDraft(null)
+      setData(d)
+    },
+  })
   const save = useMutation({ mutationFn: (segs: Segment[]) => updateTranscript(id, segs), onSuccess: setData })
+  const polish = useMutation({ mutationFn: () => polishTranscript(id), onSuccess: setData })
   const mergeTrack = useMutation({ mutationFn: (trackId: number) => mergeLateTrack(id, trackId), onSuccess: setData })
+  // Người đang được nhận dạng lại (bấm "Thử lại phần của …") — để hiện "đang thử lại" thay vì im lặng
+  const [retryingTracks, setRetryingTracks] = useState<number[]>([])
   const remove = useMutation({
     mutationFn: () => deleteMeeting(id),
     onSuccess: () => {
@@ -180,7 +261,7 @@ export default function MeetingPage() {
   })
 
   if (isLoading) return <Spinner />
-  if (error || !m) return <p className="p-8 text-center text-rose-600">{errorMessage(error, 'Không tìm thấy cuộc họp')}</p>
+  if (!m) return <p className="p-8 text-center text-rose-600">{errorMessage(error, 'Không tìm thấy cuộc họp')}</p>
 
   const tr = m.transcript
   const processing = PROCESSING.has(m.status)
@@ -191,9 +272,24 @@ export default function MeetingPage() {
   const speed = tr?.duration_sec && tr?.processing_sec ? tr.duration_sec / tr.processing_sec : null
   // Online Meeting: người có ghi âm nhưng trình duyệt chưa báo "gửi xong" → bản ghi có thể thiếu lời của họ
   const missingTracks = (m.tracks ?? []).filter((t) => t.has_audio && !t.finished)
+  // Nhận dạng ghi âm của người này bị lỗi → bản ghi thiếu lời họ (cả cuộc họp lỗi thì đã có nút Thử lại chung)
+  const failedTracks = m.status === 'failed' ? [] : (m.tracks ?? []).filter((t) => t.stt_error)
+  // Lỗi của các nút quản lý cuộc họp (đổi tên / đổi ngày / nhận dạng lại / xóa) — hiện lỗi đầu tiên
+  const manageError = rename.error || changeDate.error || (m.status !== 'failed' && retry.error) || remove.error
+  const retryingNow = (m.tracks ?? []).filter(
+    (t) => retryingTracks.includes(t.id) && !t.stt_error && !t.merged && !t.pending,
+  )
 
-  const copyText = async () => {
-    if (tr) await navigator.clipboard.writeText(tr.full_text)
+  const handleCopy = async () => {
+    if (!tr) return
+    if (await copyText(tr.full_text)) {
+      setCopied(true)
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = setTimeout(() => {
+        setCopied(false)
+        copiedTimerRef.current = null
+      }, 1500)
+    }
   }
   const downloadText = () => {
     if (!tr) return
@@ -236,7 +332,7 @@ export default function MeetingPage() {
           {m.has_audio && (
             <div className="glass rounded-2xl border p-3">
               {/* Chưa có link thì vẫn hiện thẻ <audio> (không src) để thanh phát không "nhảy" bố cục */}
-              <audio ref={audioRef} controls preload="metadata" src={audioUrl} className="w-full" />
+              <audio ref={audioRef} controls preload="metadata" src={audioSrc} className="w-full" />
             </div>
           )}
 
@@ -244,12 +340,12 @@ export default function MeetingPage() {
             <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-4">
               <p className="text-sm font-medium text-rose-700">Xử lý ghi âm thất bại</p>
               <p className="break-words text-sm text-rose-700">{m.error}</p>
-              {m.source_type !== 'text' && (
+              {m.can_review && m.source_type !== 'text' && (m.has_audio || m.tracks.some((t) => t.has_audio)) && (
                 <Button onClick={() => retry.mutate()} disabled={retry.isPending}>
                   <RotateCw aria-hidden="true" /> Thử lại
                 </Button>
               )}
-              <ErrorText>{retry.error && errorMessage(retry.error)}</ErrorText>
+              {m.can_review && <ErrorText>{retry.error && errorMessage(retry.error)}</ErrorText>}
             </div>
           )}
 
@@ -285,6 +381,38 @@ export default function MeetingPage() {
                   </p>
                 </div>
               )}
+              {failedTracks.map((t) => (
+                <div key={`failed-${t.id}`} className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                  <div className="min-w-0 flex-1">
+                    <p>
+                      <b>Không nhận dạng được ghi âm của {t.speaker_name}</b> — bản ghi đang <b>thiếu lời của người này</b>.
+                    </p>
+                    <p className="mt-1 break-words text-xs text-amber-800">Lý do: {t.stt_error}</p>
+                  </div>
+                  {m.can_review && (
+                    <Button
+                      variant="secondary"
+                      disabled={mergeTrack.isPending || processing}
+                      onClick={() =>
+                        (!m.summary ||
+                          confirm(
+                            `Nhận dạng lại ghi âm của ${t.speaker_name} rồi đưa vào bản ghi? Câu của những người khác (kể cả chỗ đã sửa tay) được giữ nguyên. ` +
+                              'Cuộc họp đã tóm tắt — xong bạn nên bấm Tóm tắt lại.',
+                          )) &&
+                        mergeTrack.mutate(t.id, { onSuccess: () => setRetryingTracks((ids) => [...ids, t.id]) })
+                      }
+                    >
+                      <RotateCw aria-hidden="true" /> Thử lại phần của {t.speaker_name}
+                    </Button>
+                  )}
+                </div>
+              ))}
+              {retryingNow.map((t) => (
+                <p key={`retrying-${t.id}`} className="rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-900">
+                  <Hourglass className="mr-1 inline size-4 align-[-3px]" aria-hidden="true" />
+                  Đang nhận dạng lại ghi âm của {t.speaker_name}… Trang sẽ tự cập nhật khi xong.
+                </p>
+              ))}
               {m.tracks
                 .filter((t) => t.pending)
                 .map((t) => (
@@ -317,7 +445,8 @@ export default function MeetingPage() {
               <p className="text-sm font-medium text-amber-800">AI chưa tóm tắt được cuộc họp</p>
               <p className="break-words text-sm text-amber-800">{summarizeError}</p>
               <p className="text-xs text-amber-700">
-                Bản ghi vẫn còn nguyên{m.summary ? ', kết quả tóm tắt lần trước vẫn được giữ' : ''}. Bấm nút tóm tắt ở cột bên phải để thử lại.
+                Bản ghi vẫn còn nguyên{m.summary ? ', kết quả tóm tắt lần trước vẫn được giữ' : ''}.
+                {m.can_review && ' Bấm nút tóm tắt ở cột bên phải để thử lại.'}
               </p>
             </div>
           )}
@@ -326,6 +455,7 @@ export default function MeetingPage() {
             <>
               <SummaryView summary={m.summary} />
               <ExtractedTasksView
+                key={m.id}
                 meeting={m}
                 members={ws?.members.map((x) => x.user) ?? []}
                 boards={ws?.boards ?? []}
@@ -339,12 +469,15 @@ export default function MeetingPage() {
             <TranscriptView
               segments={tr.segments}
               audioRef={audioRef}
-              editable={!processing}
+              editable={m.can_review && !processing}
               saving={save.isPending}
-              onSave={(segs) => save.mutateAsync(segs)}
+              onSave={m.can_review ? (segs) => save.mutateAsync(segs) : undefined}
+              polishing={polish.isPending}
+              polishError={m.can_review && polish.error ? errorMessage(polish.error) : null}
+              onPolish={m.can_review ? () => polish.mutate() : undefined}
             />
           )}
-          <ErrorText>{save.error && errorMessage(save.error)}</ErrorText>
+          {m.can_review && <ErrorText>{save.error && errorMessage(save.error)}</ErrorText>}
         </div>
 
         <aside className="space-y-4">
@@ -379,12 +512,7 @@ export default function MeetingPage() {
                   </dd>
                 </div>
               )}
-              {tr?.stt_model && (
-                <div className="flex justify-between gap-2">
-                  <dt>Mô hình</dt>
-                  <dd className="truncate text-right">{tr.stt_model}</dd>
-                </div>
-              )}
+              {tr?.stt_model && <SttModelRow raw={tr.stt_model} online={m.source_type === 'online'} />}
               {tr?.edited && (
                 <div className="flex justify-between gap-2">
                   <dt>Chỉnh sửa</dt>
@@ -394,8 +522,8 @@ export default function MeetingPage() {
             </dl>
             {tr && (
               <div className="mt-3 flex gap-2">
-                <Button variant="secondary" className="flex-1" onClick={copyText}>
-                  Sao chép
+                <Button variant="secondary" className="flex-1" onClick={handleCopy}>
+                  {copied ? 'Đã chép' : 'Sao chép'}
                 </Button>
                 <Button variant="secondary" className="flex-1" onClick={downloadText}>
                   Tải .txt
@@ -404,7 +532,7 @@ export default function MeetingPage() {
             )}
           </div>
 
-          {tr && !transcribing && (
+          {m.can_review && tr && !transcribing && (
             <div className="rounded-xl border border-dashed border-brand-200 bg-brand-50/50 p-4 text-sm">
               <h3 className="font-semibold text-brand-800">{m.summary ? 'Tóm tắt bằng AI' : 'Bước tiếp theo'}</h3>
               <p className="mt-1 text-brand-900/70">
@@ -427,7 +555,7 @@ export default function MeetingPage() {
               <Button
                 className="mt-3 w-full"
                 variant={m.summary ? 'secondary' : 'primary'}
-                disabled={processing || summarize.isPending}
+                disabled={processing || summarize.isPending || polish.isPending}
                 onClick={() => {
                   if (
                     m.summary &&
@@ -441,7 +569,7 @@ export default function MeetingPage() {
                 }}
               >
                 {m.status === 'summarizing' ? (
-                  'AI đang tóm tắt…'
+                  isSummaryQueued(m.status, m.progress) ? 'Đang chờ đến lượt…' : 'AI đang tóm tắt…'
                 ) : m.summary ? (
                   <>
                     <RotateCw aria-hidden="true" /> Tóm tắt lại
@@ -458,31 +586,86 @@ export default function MeetingPage() {
             </div>
           )}
 
-          <div className="flex flex-col items-start gap-1">
-            <button
-              className="text-sm text-slate-600 hover:underline"
-              onClick={() => {
-                const t = prompt('Tên cuộc họp', m.title)
-                if (t?.trim()) rename.mutate(t.trim())
-              }}
-            >
-              Đổi tên
-            </button>
-            {m.source_type !== 'text' && !processing && m.status !== 'failed' && (
+          {m.can_review && (
+            <div className="flex flex-col items-start gap-1">
               <button
-                className="text-sm text-slate-600 hover:underline"
-                onClick={() => confirm('Chạy lại nhận dạng giọng nói? Các chỉnh sửa tay trên bản ghi sẽ bị thay thế.') && retry.mutate()}
+                type="button"
+                disabled={rename.isPending}
+                className="text-sm text-slate-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => {
+                  const t = prompt('Tên cuộc họp', m.title)
+                  if (t?.trim()) rename.mutate(t.trim())
+                }}
               >
-                Nhận dạng lại
+                Đổi tên
               </button>
-            )}
-            <button
-              className="text-sm text-rose-600 hover:underline"
-              onClick={() => confirm(`Xóa cuộc họp “${m.title}” và file ghi âm?`) && remove.mutate()}
-            >
-              Xóa cuộc họp
-            </button>
-          </div>
+              {dateDraft === null ? (
+                <button
+                  type="button"
+                  disabled={processing}
+                  title={processing ? 'Đợi xử lý xong rồi đổi ngày họp' : undefined}
+                  className="text-sm text-slate-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={() => {
+                    setDateNotice(null)
+                    setDateDraft(m.meeting_date)
+                  }}
+                >
+                  Đổi ngày họp
+                </button>
+              ) : (
+                <form
+                  className="flex flex-wrap items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (!dateDraft) return
+                    if (dateDraft === m.meeting_date) setDateDraft(null)
+                    else changeDate.mutate(dateDraft)
+                  }}
+                >
+                  <input
+                    type="date"
+                    value={dateDraft}
+                    onChange={(e) => setDateDraft(e.target.value)}
+                    aria-label="Ngày họp mới"
+                    required
+                    className={`${FIELD} px-2 py-1`}
+                  />
+                  <Button size="sm" type="submit" disabled={changeDate.isPending || !dateDraft}>
+                    Lưu
+                  </Button>
+                  <Button size="sm" variant="ghost" type="button" onClick={() => setDateDraft(null)}>
+                    Hủy
+                  </Button>
+                </form>
+              )}
+              {dateNotice && <p className="text-xs text-emerald-700">{dateNotice}</p>}
+              {m.source_type !== 'text' &&
+                !processing &&
+                m.status !== 'failed' &&
+                m.status !== 'uploaded' &&
+                (m.has_audio || m.tracks.some((t) => t.has_audio)) && (
+                  <button
+                    type="button"
+                    disabled={retry.isPending}
+                    className="text-sm text-slate-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() =>
+                      confirm('Chạy lại nhận dạng giọng nói? Các chỉnh sửa tay trên bản ghi sẽ bị thay thế.') && retry.mutate()
+                    }
+                  >
+                    Nhận dạng lại
+                  </button>
+                )}
+              <button
+                type="button"
+                disabled={remove.isPending}
+                className="text-sm text-rose-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => confirm(`Xóa cuộc họp “${m.title}” và file ghi âm?`) && remove.mutate()}
+              >
+                Xóa cuộc họp
+              </button>
+              <ErrorText>{manageError && errorMessage(manageError)}</ErrorText>
+            </div>
+          )}
         </aside>
       </div>
     </div>

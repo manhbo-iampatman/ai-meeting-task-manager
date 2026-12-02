@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { Mic, Sparkles, SquareKanban, type LucideIcon } from 'lucide-react'
 import { login, register } from '../api/endpoints'
+import GoogleSignInButton from '../components/GoogleSignInButton'
 import Logo from '../components/Logo'
 import ThemeToggle from '../components/ThemeToggle'
 import { Button, ErrorText, Input, Label } from '../components/ui'
@@ -18,6 +20,7 @@ const STEPS: { icon: LucideIcon; title: string; text: string }[] = [
 /** Dùng chung cho Đăng nhập và Đăng ký (mode). */
 export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const { token, setAuth } = useAuth()
+  const qc = useQueryClient()
   const navigate = useNavigate()
   const location = useLocation()
   const from = (location.state as { from?: string } | null)?.from ?? '/'
@@ -38,6 +41,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
     setLoading(true)
     try {
       const res = isLogin ? await login({ email, password }) : await register({ email, password, full_name: fullName })
+      qc.clear()
       setAuth(res.access_token, res.user)
       navigate(from, { replace: true })
     } catch (err) {
@@ -97,6 +101,15 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                 {isLogin ? 'Chào mừng bạn quay lại.' : 'Mất khoảng 10 giây, không cần xác minh email.'}
               </p>
             </div>
+            <GoogleSignInButton
+              disabled={loading}
+              onSuccess={(res) => {
+                qc.clear()
+                setAuth(res.access_token, res.user)
+                navigate(from, { replace: true })
+              }}
+              onError={setError}
+            />
             {!isLogin && (
               <div>
                 <Label htmlFor="auth-name">Họ và tên</Label>

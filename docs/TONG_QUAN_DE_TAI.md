@@ -29,7 +29,7 @@ Sau mỗi buổi họp nhóm / họp công ty thường xảy ra:
 | Không biết ai là ai trong nhóm | Ghép tên trong cuộc họp với **thành viên nhóm** (qua biệt danh) |
 | Không nhắc hạn, không theo dõi | **Thông báo**, nhắc hạn, theo dõi tiến độ, tổng kết hằng ngày |
 | Phải tự copy, tự gửi cho từng người | Mỗi người tự thấy **"Việc của tôi"**; có email / tin nhắn Zalo soạn sẵn |
-| Gửi ghi âm lên dịch vụ bên ngoài | Nhận dạng giọng nói **chạy ngay trên máy** (GPU), có thể chạy offline |
+| Gửi ghi âm lên dịch vụ bên ngoài | Chọn được: **dịch vụ đám mây** nghe đúng hơn (mặc định ElevenLabs) hoặc **Whisper chạy ngay trên máy** (GPU, không gửi âm thanh ra ngoài, chạy được offline) |
 | Không biết ai nói câu nào | Họp trong phòng **Online Meeting**: mỗi người một ghi âm riêng → bản ghi có **tên người nói** |
 
 ## 3. Đối tượng sử dụng
@@ -145,7 +145,7 @@ Ký hiệu: ✅ đã làm xong · 🔜 đang / sắp làm · 💡 mở rộng n�
 | Trích xuất đầu việc (cuộc họp mẫu, Gemini) | **4/4 đầu việc**, đúng hạn chót 4/4, câu gốc tìm thấy 4/4; 1 việc người nói tự nhận được cố ý để trống người làm |
 | Thời gian tóm tắt | Khoảng **11–19 giây** cho cuộc họp 85 giây |
 | Online Meeting (3 người, ghi âm riêng dựng từ cuộc họp mẫu) | Gán đúng người nói **19/19 câu**; lọc đúng **12/12 câu tiếng vọng**; người vào muộn 10 giây vẫn đúng mốc thời gian; câu "anh sẽ chuẩn bị bộ dữ liệu" được giao cho đúng người nói |
-| Kiểm thử tự động | 192 test |
+| Kiểm thử tự động | 199 test (20/11/2026) |
 
 ## 8. Điểm nhấn khi bảo vệ
 
@@ -153,7 +153,7 @@ Ký hiệu: ✅ đã làm xong · 🔜 đang / sắp làm · 💡 mở rộng n�
 2. **Có phần nghiên cứu thật:** đo WER, so sánh mô hình nhận dạng giọng nói và các LLM khi trích xuất đầu việc.
 3. **Cải tiến dựa trên ngữ cảnh hệ thống:** dùng danh sách thành viên và biệt danh để AI nhận đúng tên người.
 4. **Kiểm soát rủi ro của AI:** lọc ảo giác, trích dẫn câu gốc, **con người duyệt** trước khi tạo công việc.
-5. **Bảo mật dữ liệu cuộc họp:** nhận dạng giọng nói chạy ngay trên máy, có thể chạy hoàn toàn offline.
+5. **Linh hoạt giữa chất lượng và quyền riêng tư:** bộ nhận dạng "cắm-rút" — mặc định dịch vụ đám mây (ElevenLabs, sai ~8% số từ trên giọng thật), đổi 1 dòng cấu hình là chạy Whisper hoàn toàn trên máy, offline; đám mây lỗi thì tự rơi về Whisper.
 6. **Biết ai nói mà không cần AI đoán:** phòng họp trong ứng dụng ghi âm riêng từng người, nên việc người nói tự nhận được giao tự động; có thí nghiệm so sánh có / không có nhãn người nói.
 
 ---

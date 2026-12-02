@@ -233,6 +233,7 @@ export default function KanbanBoard({
               toneIndex={openColumnIds.indexOf(c.id)}
               dropIndex={target?.col === colKey(c.id) ? target.index : null}
               canEdit={canEdit}
+              canDeleteColumn={me.id === board.owner_id}
               onOpenTask={openTask}
             />
           )

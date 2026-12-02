@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MediaDeviceMenu, useTrackToggle } from '@livekit/components-react'
 import { Track } from 'livekit-client'
 import {
+  AudioLines,
   ChevronUp,
   Circle,
   EllipsisVertical,
@@ -66,14 +67,22 @@ function RoundButton({
 function MediaToggle({
   source,
   narrow,
+  blocked = false,
+  onDeviceError,
 }: {
   source: Track.Source.Microphone | Track.Source.Camera | Track.Source.ScreenShare
   narrow: boolean
+  /** trình duyệt đang chặn thiết bị này → chấm vàng "!" trên nút */
+  blocked?: boolean
+  /** bật thiết bị thất bại (bị chặn, đang bị ứng dụng khác dùng…) → LiveRoom hiện hướng dẫn */
+  onDeviceError?: (source: Track.Source, error: Error) => void
 }) {
   const isScreen = source === Track.Source.ScreenShare
   const { enabled, pending, toggle } = useTrackToggle({
     source,
     captureOptions: isScreen ? { audio: false, selfBrowserSurface: 'include' } : undefined,
+    // Trước đây lỗi bị "nuốt": bấm Bật mic khi trình duyệt chặn thì không có gì xảy ra
+    onDeviceError: (e) => onDeviceError?.(source, e),
   })
   const label =
     source === Track.Source.Microphone
@@ -98,17 +107,28 @@ function MediaToggle({
       <MonitorUp className="size-5" />
     )
   const button = (
-    <RoundButton label={label} danger={!isScreen && !enabled} active={isScreen && enabled} disabled={pending} onClick={() => void toggle()}>
+    <RoundButton
+      label={blocked ? `${label} (trình duyệt đang chặn — bấm để xem cách bật)` : label}
+      danger={!isScreen && !enabled}
+      active={isScreen && enabled}
+      disabled={pending}
+      onClick={() => void toggle()}
+    >
       {icon}
+      {blocked && (
+        <span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-amber-400 text-[10px] font-bold text-black" aria-hidden="true">
+          !
+        </span>
+      )}
     </RoundButton>
   )
   if (isScreen || narrow) return button
   // Máy tính: mũi tên nhỏ cạnh nút để chọn mic / camera khác (như Meet)
   return (
     <div className="flex items-center rounded-full bg-[var(--room-button)]/60 pr-0.5">
-      <div className="mf-device-menu">
+      <div className="mf-device-menu relative [&_.lk-button-menu::after]:hidden [&_.lk-device-menu]:z-50">
         <MediaDeviceMenu kind={source === Track.Source.Microphone ? 'audioinput' : 'videoinput'} title="Chọn thiết bị">
-          <ChevronUp className="size-4" aria-hidden="true" />
+          <ChevronUp className="pointer-events-none size-4" aria-hidden="true" />
         </MediaDeviceMenu>
       </div>
       {button}
@@ -131,6 +151,8 @@ function useOutsideClose(open: boolean, close: () => void) {
 export type ControlActions = {
   room: Room
   recording: RecordingState
+  noiseSuppression: boolean
+  onToggleNoiseSuppression: () => void
   handRaised: boolean
   onToggleHand: () => void
   onStartRecording: () => void
@@ -142,6 +164,9 @@ export type ControlActions = {
   onPanel: (p: PanelKind | null) => void
   participantCount: number
   raisedCount: number
+  /** trình duyệt đang chặn mic / camera */
+  blocked: { mic: boolean; camera: boolean }
+  onDeviceError: (source: Track.Source, error: Error) => void
 }
 
 function RecordButton({ recording, onStart, onStop, busy }: { recording: RecordingState; onStart: () => void; onStop: () => void; busy: boolean }) {
@@ -218,6 +243,29 @@ function HandButton({ raised, onToggle }: { raised: boolean; onToggle: () => voi
   )
 }
 
+function NoiseSuppressionButton({ enabled, onToggle }: { enabled: boolean; onToggle: () => void }) {
+  const label = enabled
+    ? 'Khử ồn mạnh: Đang bật — bấm để tắt (nên tắt khi đeo tai nghe để giữ rõ tiếng Việt)'
+    : 'Khử ồn mạnh: Đang tắt — bấm để bật khi ngồi chỗ ồn hoặc quạt to'
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label="Khử ồn mạnh"
+      aria-pressed={enabled}
+      onClick={onToggle}
+      className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition sm:h-12 ${
+        enabled
+          ? 'bg-brand-500 text-white hover:bg-brand-400'
+          : 'bg-[var(--room-button)] text-white/85 hover:bg-[var(--room-button-hover)]'
+      }`}
+    >
+      <AudioLines className="size-4 shrink-0" aria-hidden="true" />
+      <span className="hidden lg:inline">Khử ồn mạnh</span>
+    </button>
+  )
+}
+
 function Badge({ n, tone = 'bg-brand-500' }: { n: number; tone?: string }) {
   if (n <= 0) return null
   return (
@@ -239,9 +287,10 @@ export function DesktopControls(a: ControlActions) {
         <span className="text-white/80">{a.room.title}</span>
       </div>
       <div className="flex items-center gap-2.5">
-        <MediaToggle source={Track.Source.Microphone} narrow={false} />
-        <MediaToggle source={Track.Source.Camera} narrow={false} />
-        {CAN_SHARE_SCREEN && <MediaToggle source={Track.Source.ScreenShare} narrow={false} />}
+        <MediaToggle source={Track.Source.Microphone} narrow={false} blocked={a.blocked.mic} onDeviceError={a.onDeviceError} />
+        <MediaToggle source={Track.Source.Camera} narrow={false} blocked={a.blocked.camera} onDeviceError={a.onDeviceError} />
+        {CAN_SHARE_SCREEN && <MediaToggle source={Track.Source.ScreenShare} narrow={false} onDeviceError={a.onDeviceError} />}
+        <NoiseSuppressionButton enabled={a.noiseSuppression} onToggle={a.onToggleNoiseSuppression} />
         <HandButton raised={a.handRaised} onToggle={a.onToggleHand} />
         {a.room.can_control && (
           <RecordButton recording={a.recording} onStart={a.onStartRecording} onStop={a.onStopRecording} busy={a.busy} />
@@ -273,8 +322,8 @@ export function MobileControls(a: ControlActions) {
   return (
     <>
       <div className="flex shrink-0 items-center justify-center gap-2.5 px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <MediaToggle source={Track.Source.Microphone} narrow />
-        <MediaToggle source={Track.Source.Camera} narrow />
+        <MediaToggle source={Track.Source.Microphone} narrow blocked={a.blocked.mic} onDeviceError={a.onDeviceError} />
+        <MediaToggle source={Track.Source.Camera} narrow blocked={a.blocked.camera} onDeviceError={a.onDeviceError} />
         <HandButton raised={a.handRaised} onToggle={a.onToggleHand} />
         <RoundButton label="Thêm tùy chọn" onClick={() => setSheet(true)}>
           <EllipsisVertical className="size-5" aria-hidden="true" />
@@ -294,6 +343,33 @@ export function MobileControls(a: ControlActions) {
             <button type="button" className={item} onClick={() => (setSheet(false), a.onPanel('info'))}>
               <Info className="size-5 text-slate-600" aria-hidden="true" />
               Thông tin & link mời
+            </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={a.noiseSuppression}
+              className={item}
+              onClick={a.onToggleNoiseSuppression}
+            >
+              <AudioLines className={`size-5 shrink-0 ${a.noiseSuppression ? 'text-brand-600' : 'text-slate-600'}`} aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <div>Khử ồn mạnh</div>
+                <div className="text-xs text-slate-500">
+                  {a.noiseSuppression ? 'Đang bật — lọc tiếng quạt / chỗ ồn' : 'Đang tắt — giữ rõ tiếng khi đeo tai nghe'}
+                </div>
+              </div>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  a.noiseSuppression ? 'bg-brand-500' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block size-5 rounded-full bg-white shadow-sm transition-transform ${
+                    a.noiseSuppression ? 'translate-x-5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
             </button>
             {a.room.can_control && a.recording === 'idle' && (
               <button type="button" className={item} disabled={a.busy} onClick={() => (setSheet(false), a.onStartRecording())}>

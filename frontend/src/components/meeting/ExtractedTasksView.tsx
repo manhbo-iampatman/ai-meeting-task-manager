@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useState, type RefObject } from 'react'
-import { ArrowRight, CircleCheck, Play, TriangleAlert, Upload } from 'lucide-react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { ArrowRight, CircleCheck, Play, RotateCw, TriangleAlert, Upload } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { pushToBoard, updateDraft } from '../../api/endpoints'
+import { getMeeting, pushToBoard, updateDraft } from '../../api/endpoints'
 import type { BoardBrief, DraftInput, ExtractedTask, MeetingDetail, Priority, User } from '../../api/types'
 import { errorMessage, formatClock, formatDate, PRIORITY } from '../../lib/utils'
 import AssigneePicker from '../AssigneePicker'
@@ -162,7 +162,11 @@ function DraftEditor({
   onPlay: ((sec: number) => void) | null
 }) {
   const [title, setTitle] = useState(t.title)
-  useEffect(() => setTitle(t.title), [t.title])
+  const [prevTitle, setPrevTitle] = useState(t.title)
+  if (t.title !== prevTitle) {
+    setPrevTitle(t.title)
+    setTitle(t.title)
+  }
   const off = !t.selected
 
   return (
@@ -180,11 +184,16 @@ function DraftEditor({
           <div className="flex flex-wrap items-center gap-2">
             <input
               value={title}
+              disabled={busy}
               onChange={(e) => setTitle(e.target.value)}
-              onBlur={() => title.trim() && title.trim() !== t.title && onSave({ title: title.trim() })}
+              onBlur={() => {
+                const trimmed = title.trim()
+                if (!trimmed) setTitle(t.title)
+                else if (trimmed !== t.title) onSave({ title: trimmed })
+              }}
               onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
               maxLength={255}
-              className={`min-w-0 flex-1 rounded-lg border border-transparent px-1.5 py-1 text-sm font-medium outline-none hover:border-slate-200 focus:border-brand-400 ${off ? 'text-slate-400 line-through' : 'text-slate-900'}`}
+              className={`min-w-0 flex-1 rounded-lg border border-transparent px-1.5 py-1 text-sm font-medium outline-none hover:border-slate-200 focus:border-brand-400 disabled:cursor-not-allowed disabled:opacity-60 ${off ? 'text-slate-400 line-through' : 'text-slate-900'}`}
             />
             {t.duplicate_of_task_id && (
               <span className={`${chip} bg-sky-100 text-sky-800`} title="Lần tóm tắt trước đã đẩy một việc giống hệt lên bảng">
@@ -278,6 +287,36 @@ function DraftReadOnly({ t, onPlay }: { t: ExtractedTask; onPlay: ((sec: number)
   )
 }
 
+function applyOptimisticDraft(task: ExtractedTask, body: DraftInput, members: User[]): ExtractedTask {
+  const next: ExtractedTask = { ...task }
+  if (body.selected !== undefined) {
+    next.selected = body.selected
+    if (body.selected && task.status === 'rejected') next.status = 'pending'
+  }
+  if (body.title !== undefined) next.title = body.title
+  if (body.due_date !== undefined) {
+    next.due_date = body.due_date
+    next.due_approximate = false
+  }
+  if (body.priority !== undefined) next.priority = body.priority
+  if (body.assignee_id !== undefined || body.assignee_name !== undefined) {
+    if (body.assignee_id != null) {
+      next.assignee = members.find((m) => m.id === body.assignee_id) ?? next.assignee
+      next.assignee_name = null
+      next.assignee_match = 'manual'
+    } else if (body.assignee_name) {
+      next.assignee = null
+      next.assignee_name = body.assignee_name
+      next.assignee_match = 'manual'
+    } else {
+      next.assignee = null
+      next.assignee_name = null
+      next.assignee_match = 'none'
+    }
+  }
+  return next
+}
+
 /**
  * F14–F17: đầu việc AI tách từ cuộc họp.
  * - Trưởng nhóm / người tải cuộc họp lên: DUYỆT (tick, sửa) rồi "Đẩy lên bảng".
@@ -300,7 +339,6 @@ export default function ExtractedTasksView({
   const qc = useQueryClient()
   const tasks = meeting.extracted_tasks
   const canReview = meeting.can_review
-  const busy = meeting.status === 'summarizing'
 
   const todo = useMemo(
     () => [...tasks.filter((t) => t.status === 'pending'), ...tasks.filter((t) => t.status === 'rejected')],
@@ -312,24 +350,228 @@ export default function ExtractedTasksView({
   const boardOfTask = new Map(pushed.filter((t) => t.task_id).map((t) => [t.task_id!, t.task_board_id]))
 
   const [boardId, setBoardId] = useState<number | null>(null)
-  const targetBoard = boardId ?? boards[0]?.id ?? null
-  const [pushedMsg, setPushedMsg] = useState<{ n: number; board: BoardBrief } | null>(null)
+  const targetBoard =
+    boardId !== null && boards.some((b) => b.id === boardId) ? boardId : (boards[0]?.id ?? null)
+  const [pushedMsg, setPushedMsg] = useState<{ n: number; board: BoardBrief | null } | null>(null)
+  const [pendingSaves, setPendingSaves] = useState(0)
+  const [saveError, setSaveError] = useState<unknown>(null)
+  const [syncError, setSyncError] = useState<unknown>(null)
+  const [retryingSync, setRetryingSync] = useState(false)
 
-  const save = useMutation({
-    mutationFn: ({ id, body }: { id: number; body: DraftInput }) => updateDraft(id, body),
-    onSuccess: onChange,
-  })
+  const mountedRef = useRef(true)
+  const meetingIdRef = useRef(meeting.id)
+  const membersRef = useRef(members)
+  const onChangeRef = useRef(onChange)
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const draftSeqRef = useRef<Map<number, number>>(new Map())
+  // Lưu bản gốc đã được máy chủ xác nhận trước khi áp dụng chỉnh sửa lạc quan cho từng dòng
+  const draftBaselineRef = useRef<Map<number, ExtractedTask>>(new Map())
+  const pendingEditsRef = useRef<Map<number, { seq: number; body: DraftInput }[]>>(new Map())
+  const syncErrorRef = useRef<unknown>(null)
+  const saveFailureCountRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+  useEffect(() => {
+    meetingIdRef.current = meeting.id
+  }, [meeting.id])
+  useEffect(() => {
+    membersRef.current = members
+  }, [members])
+  useEffect(() => {
+    onChangeRef.current = onChange
+  }, [onChange])
+
+  const removePendingEdit = (draftId: number, seq: number) => {
+    const list = pendingEditsRef.current.get(draftId)
+    if (!list) return
+    const next = list.filter((item) => item.seq !== seq)
+    if (next.length > 0) pendingEditsRef.current.set(draftId, next)
+    else pendingEditsRef.current.delete(draftId)
+  }
+
+  // Tải lại trực tiếp trạng thái thật từ máy chủ (không dùng refetchQueries mặc định vốn tự tạm dừng khi offline
+  // và có thể ghi đè state error của MeetingPage). Giữ nguyên các sửa đổi mới hơn đang xếp hàng của các dòng khác.
+  const resyncMeetingFromServer = async (meetingId: number) => {
+    await qc.cancelQueries({ queryKey: ['meeting', meetingId], exact: true })
+    const fresh = await getMeeting(meetingId)
+    if (!mountedRef.current || meetingIdRef.current !== meetingId) return
+    let merged = fresh
+    if (pendingEditsRef.current.size > 0) {
+      merged = {
+        ...fresh,
+        extracted_tasks: fresh.extracted_tasks.map((serverTask) => {
+          const edits = pendingEditsRef.current.get(serverTask.id)
+          if (!edits || edits.length === 0) return serverTask
+          draftBaselineRef.current.set(serverTask.id, serverTask)
+          return edits.reduce((acc, item) => applyOptimisticDraft(acc, item.body, membersRef.current), serverTask)
+        }),
+      }
+    }
+    syncErrorRef.current = null
+    setSyncError(null)
+    onChangeRef.current(merged)
+  }
+
+  const retrySync = () => {
+    if (retryingSync) return
+    const meetingId = meetingIdRef.current
+    setRetryingSync(true)
+    setPendingSaves((n) => n + 1)
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      try {
+        if (!mountedRef.current || meetingIdRef.current !== meetingId) return
+        await resyncMeetingFromServer(meetingId)
+        if (!mountedRef.current || meetingIdRef.current !== meetingId) return
+        setSaveError(null)
+        push.reset()
+      } catch (err) {
+        if (!mountedRef.current || meetingIdRef.current !== meetingId) return
+        syncErrorRef.current = err
+        setSyncError(err)
+      } finally {
+        if (mountedRef.current && meetingIdRef.current === meetingId) {
+          setRetryingSync(false)
+          setPendingSaves((n) => Math.max(0, n - 1))
+        }
+      }
+    })
+  }
+
   const push = useMutation({
-    mutationFn: () => pushToBoard(meeting.id, targetBoard!),
-    onSuccess: (d) => {
-      onChange(d)
-      const board = boards.find((b) => b.id === targetBoard)!
-      setPushedMsg({ n: chosen.length, board })
-      qc.invalidateQueries({ queryKey: ['board', targetBoard] })
+    mutationFn: async ({ boardId: bid }: { boardId: number; board: BoardBrief | null }) => {
+      const meetingId = meetingIdRef.current
+      const failsBefore = saveFailureCountRef.current
+      await saveQueueRef.current
+      if (syncErrorRef.current) {
+        throw new Error('Dữ liệu đầu việc chưa đồng bộ với máy chủ. Hãy bấm “Tải lại” trước khi đẩy lên bảng.')
+      }
+      if (saveFailureCountRef.current !== failsBefore) {
+        throw new Error('Có thay đổi chưa lưu được nên chưa đẩy lên bảng. Hãy kiểm tra lại danh sách đầu việc.')
+      }
+      const before = qc.getQueryData<MeetingDetail>(['meeting', meetingId]) ?? meeting
+      const prevAcceptedIds = new Set(before.extracted_tasks.filter((t) => t.status === 'accepted').map((t) => t.id))
+      const detail = await pushToBoard(meetingId, bid)
+      const pushedCount = detail.extracted_tasks.filter(
+        (t) => t.status === 'accepted' && !prevAcceptedIds.has(t.id) && (t.task_board_id == null || t.task_board_id === bid),
+      ).length
+      return { detail, pushedCount }
+    },
+    onMutate: () => setSaveError(null),
+    onSuccess: ({ detail, pushedCount }, vars) => {
+      onChangeRef.current(detail)
+      const board = boards.find((b) => b.id === vars.boardId) ?? vars.board
+      setPushedMsg({ n: pushedCount, board })
+      qc.invalidateQueries({ queryKey: ['board', vars.boardId] })
       qc.invalidateQueries({ queryKey: ['pending-names', meeting.workspace_id] })
       qc.invalidateQueries({ queryKey: ['my-tasks'] })
     },
   })
+
+  const saveDraft = (id: number, body: DraftInput) => {
+    const meetingId = meeting.id
+    const seq = (draftSeqRef.current.get(id) ?? 0) + 1
+    draftSeqRef.current.set(id, seq)
+
+    // Chụp bản gốc trước khi cập nhật lạc quan để hoàn tác đúng dòng lỗi mà không đè các dòng khác
+    const curCache = qc.getQueryData<MeetingDetail>(['meeting', meetingId])
+    const currentRow =
+      curCache?.extracted_tasks.find((task) => task.id === id) ?? meeting.extracted_tasks.find((task) => task.id === id)
+    if (currentRow && !draftBaselineRef.current.has(id)) {
+      draftBaselineRef.current.set(id, currentRow)
+    }
+    const existingEdits = pendingEditsRef.current.get(id) ?? []
+    pendingEditsRef.current.set(id, [...existingEdits, { seq, body }])
+
+    setSaveError(null)
+    push.reset()
+    setPendingSaves((n) => n + 1)
+
+    // Cập nhật lạc quan đúng dòng vừa sửa để tick/sửa nhanh nhiều dòng không bị phản hồi cũ đè ngược
+    qc.setQueryData<MeetingDetail>(['meeting', meetingId], (cur) =>
+      cur
+        ? {
+            ...cur,
+            extracted_tasks: cur.extracted_tasks.map((task) =>
+              task.id === id ? applyOptimisticDraft(task, body, membersRef.current) : task,
+            ),
+          }
+        : cur,
+    )
+
+    // Xếp hàng tuần tự để backend xử lý đúng thứ tự thao tác và chỉ gộp đúng dòng vừa lưu
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      try {
+        const d = await updateDraft(id, body)
+        if (!mountedRef.current || meetingIdRef.current !== meetingId) return
+        removePendingEdit(id, seq)
+        const updatedRow = d.extracted_tasks.find((x) => x.id === id)
+        if (updatedRow) {
+          if ((pendingEditsRef.current.get(id)?.length ?? 0) > 0) {
+            draftBaselineRef.current.set(id, updatedRow)
+          } else {
+            draftBaselineRef.current.delete(id)
+          }
+        }
+        if (draftSeqRef.current.get(id) !== seq) return
+        if (syncErrorRef.current && pendingEditsRef.current.size === 0) {
+          syncErrorRef.current = null
+          setSyncError(null)
+          onChangeRef.current(d)
+          return
+        }
+        const cur = qc.getQueryData<MeetingDetail>(['meeting', meetingId])
+        if (cur && updatedRow) {
+          onChangeRef.current({
+            ...cur,
+            extracted_tasks: cur.extracted_tasks.map((x) => (x.id === id ? updatedRow : x)),
+          })
+        } else {
+          onChangeRef.current(d)
+        }
+      } catch (err) {
+        if (!mountedRef.current || meetingIdRef.current !== meetingId) return
+        saveFailureCountRef.current += 1
+        removePendingEdit(id, seq)
+        setSaveError(err)
+
+        // Hoàn tác ngay đúng dòng vừa lỗi nếu không bị sửa đổi mới hơn của cùng dòng đó ghi đè
+        const baselineRow = draftBaselineRef.current.get(id)
+        if (baselineRow && draftSeqRef.current.get(id) === seq) {
+          qc.setQueryData<MeetingDetail>(['meeting', meetingId], (cur) =>
+            cur
+              ? {
+                  ...cur,
+                  extracted_tasks: cur.extracted_tasks.map((task) => (task.id === id ? baselineRow : task)),
+                }
+              : cur,
+          )
+        }
+        if ((pendingEditsRef.current.get(id)?.length ?? 0) === 0) {
+          draftBaselineRef.current.delete(id)
+        }
+
+        // Giữ pendingSaves > 0 trong lúc đồng bộ lại với máy chủ; nếu vẫn lỗi thì khóa nút Đẩy cho đến khi Tải lại thành công
+        try {
+          await resyncMeetingFromServer(meetingId)
+        } catch (syncErr) {
+          if (!mountedRef.current || meetingIdRef.current !== meetingId) return
+          syncErrorRef.current = syncErr
+          setSyncError(syncErr)
+        }
+      } finally {
+        if (mountedRef.current && meetingIdRef.current === meetingId) {
+          setPendingSaves((n) => Math.max(0, n - 1))
+        }
+      }
+    })
+  }
+
+  const busy = meeting.status === 'summarizing' || push.isPending || retryingSync
 
   const play =
     meeting.has_audio && audioRef
@@ -363,10 +605,16 @@ export default function ExtractedTasksView({
       {pushedMsg && (
         <p className="border-b border-emerald-100 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
           <CircleCheck className="mr-1 inline size-4 align-[-3px]" aria-hidden="true" />
-          Đã đẩy {pushedMsg.n} việc lên bảng “{pushedMsg.board.name}”.{' '}
-          <Link to={`/boards/${pushedMsg.board.id}`} className="font-medium underline">
-            Mở bảng <ArrowRight className="inline size-3.5 align-[-2px]" aria-hidden="true" />
-          </Link>
+          {pushedMsg.board ? (
+            <>
+              Đã đẩy {pushedMsg.n} việc lên bảng “{pushedMsg.board.name}”.{' '}
+              <Link to={`/boards/${pushedMsg.board.id}`} className="font-medium underline">
+                Mở bảng <ArrowRight className="inline size-3.5 align-[-2px]" aria-hidden="true" />
+              </Link>
+            </>
+          ) : (
+            <>Đã đẩy {pushedMsg.n} việc lên bảng.</>
+          )}
         </p>
       )}
 
@@ -384,7 +632,7 @@ export default function ExtractedTasksView({
                 members={members}
                 dupBoardId={t.duplicate_of_task_id ? (boardOfTask.get(t.duplicate_of_task_id) ?? null) : null}
                 busy={busy}
-                onSave={(body) => save.mutate({ id: t.id, body })}
+                onSave={(body) => saveDraft(t.id, body)}
                 onPlay={play}
               />
             ) : (
@@ -404,6 +652,28 @@ export default function ExtractedTasksView({
               {warn.noEvidence > 0 && ` ${warn.noEvidence} việc không thấy câu gốc trong bản ghi;`}
             </p>
           )}
+          {syncError !== null && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+            >
+              <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
+              <p className="min-w-0 flex-1">
+                Không thể đồng bộ danh sách đầu việc với máy chủ ({errorMessage(syncError, 'mất kết nối')}). Hãy bấm{' '}
+                <b>Tải lại</b> trước khi đẩy lên bảng.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                loading={retryingSync}
+                disabled={pendingSaves > 0 && !retryingSync}
+                onClick={retrySync}
+              >
+                <RotateCw aria-hidden="true" /> Tải lại
+              </Button>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <label className="text-sm text-slate-600" htmlFor="push-board">
               Đẩy vào bảng
@@ -411,7 +681,8 @@ export default function ExtractedTasksView({
             <select
               id="push-board"
               value={targetBoard ?? ''}
-              onChange={(e) => setBoardId(Number(e.target.value))}
+              disabled={busy || boards.length === 0}
+              onChange={(e) => setBoardId(e.target.value ? Number(e.target.value) : null)}
               className={field}
             >
               {boards.map((b) => (
@@ -421,22 +692,35 @@ export default function ExtractedTasksView({
               ))}
             </select>
             <span className="text-xs text-slate-500">(cột đầu tiên)</span>
+            {/* Trước đây nút "Đẩy lên bảng" bị khóa mà không nói vì sao */}
+            {boards.length === 0 && (
+              <p className="w-full text-xs text-amber-700">
+                Nhóm chưa có bảng công việc nào nên chưa đẩy được.{' '}
+                <Link to={`/workspaces/${meeting.workspace_id}`} className="font-medium text-brand-600 hover:underline">
+                  Tạo bảng ở trang nhóm
+                </Link>{' '}
+                rồi quay lại đây.
+              </p>
+            )}
             <Button
               className="ml-auto"
-              disabled={busy || push.isPending || chosen.length === 0 || !targetBoard}
+              disabled={busy || pendingSaves > 0 || syncError !== null || chosen.length === 0 || !targetBoard}
               onClick={() => {
-                const b = boards.find((x) => x.id === targetBoard)
+                if (targetBoard == null) return
+                const b = boards.find((x) => x.id === targetBoard) ?? null
                 const skipped = todo.length - chosen.length
                 const msg =
-                  `Đẩy ${chosen.length} việc lên bảng “${b?.name}”?` +
+                  `Đẩy ${chosen.length} việc lên bảng${b ? ` “${b.name}”` : ''}?` +
                   (skipped ? `\n${skipped} việc bỏ tick sẽ được đánh dấu “đã bỏ” (vẫn đẩy lại được sau).` : '')
-                if (confirm(msg)) push.mutate()
+                if (confirm(msg)) push.mutate({ boardId: targetBoard, board: b })
               }}
             >
               <Upload aria-hidden="true" /> Đẩy {chosen.length} việc lên bảng
             </Button>
           </div>
-          <ErrorText>{(save.error || push.error) && errorMessage(save.error || push.error)}</ErrorText>
+          <ErrorText>
+            {push.error ? errorMessage(push.error) : !syncError && saveError ? errorMessage(saveError) : null}
+          </ErrorText>
         </div>
       )}
 

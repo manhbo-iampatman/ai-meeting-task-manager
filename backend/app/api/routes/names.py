@@ -105,7 +105,13 @@ def undo_claim(claim_id: int, user: CurrentUser, db: DB, background: BackgroundT
     c = db.get(NameClaim, claim_id)
     if c is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy lần nhận tên này")
-    require_owner(get_membership(db, c.workspace_id, user))
+    try:
+        m = get_membership(db, c.workspace_id, user)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_404_NOT_FOUND:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy lần nhận tên này") from None
+        raise
+    require_owner(m)
     boards = svc.undo(db, c, user)
     db.commit()
     _changed(background, c.workspace_id, boards, user.id)

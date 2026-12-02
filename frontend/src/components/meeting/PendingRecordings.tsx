@@ -3,8 +3,25 @@ import { TriangleAlert } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { deleteRecording, listRecordings, type RecordingMeta } from '../../lib/recordingStore'
 import { uploadRecording } from '../../lib/uploadRecording'
-import { formatClock, formatDate } from '../../lib/utils'
+import { formatClock, formatDate, todayISO } from '../../lib/utils'
 import { Button } from '../ui'
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function safeMeetingDate(r: RecordingMeta): string {
+  if (ISO_DATE_RE.test(r.meetingDate)) {
+    const [y, m, d] = r.meetingDate.split('-').map(Number)
+    const dt = new Date(y, m - 1, d)
+    if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) return r.meetingDate
+  }
+  if (Number.isFinite(r.startedAt)) {
+    const dt = new Date(r.startedAt)
+    if (!Number.isNaN(dt.getTime())) {
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+    }
+  }
+  return todayISO()
+}
 
 /**
  * Các bản ghi âm còn nằm trong trình duyệt, chưa lên server:
@@ -33,7 +50,10 @@ export default function PendingRecordings({ workspaceId }: { workspaceId: number
     setErrors((e) => ({ ...e, [r.id]: '' }))
     setBusy((b) => ({ ...b, [r.id]: 0 }))
     try {
-      await uploadRecording(r, (pct) => setBusy((b) => ({ ...b, [r.id]: pct })))
+      const meetingDate = safeMeetingDate(r)
+      const title = r.title.trim() || `Họp ngày ${formatDate(meetingDate)}`
+      const normalized = meetingDate === r.meetingDate && title === r.title ? r : { ...r, meetingDate, title }
+      await uploadRecording(normalized, (pct) => setBusy((b) => ({ ...b, [r.id]: pct })))
     } catch (e) {
       setErrors((x) => ({ ...x, [r.id]: (e as Error).message }))
     } finally {
@@ -63,7 +83,7 @@ export default function PendingRecordings({ workspaceId }: { workspaceId: number
             <div className="min-w-0 flex-1">
               <div className="truncate font-medium">{r.title}</div>
               <div className="text-xs text-slate-500">
-                {formatDate(r.meetingDate)} · {formatClock(r.durationSec)}
+                {formatDate(safeMeetingDate(r))} · {formatClock(r.durationSec)}
                 {r.status === 'recording' && ' · bị gián đoạn khi đang ghi (vẫn dùng được phần đã ghi)'}
               </div>
               {(errors[r.id] || r.lastError) && <div className="text-xs text-rose-600">{errors[r.id] || r.lastError}</div>}

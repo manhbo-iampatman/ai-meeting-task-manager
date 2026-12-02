@@ -32,6 +32,7 @@ class RoomOut(ORMModel):
 class RoomJoinOut(BaseModel):
     room: RoomOut
     token: str  # vé LiveKit
+    livekit_url: str | None = None  # None = đi qua cùng địa chỉ web (LAN); có giá trị = kết nối thẳng LiveKit Cloud
     joined_workspace: bool = False  # vừa được tự thêm vào nhóm nhờ link phòng
 
 
@@ -60,3 +61,4 @@ class MeetingTrackOut(BaseModel):
     has_audio: bool
     merged: bool  # lời của người này đã nằm trong bản ghi chưa
     pending: bool  # có ghi âm đến muộn đang chờ người duyệt bấm "Bổ sung"
+    stt_error: str | None = None  # nhận dạng ghi âm của người này bị lỗi → bản ghi đang thiếu lời họ

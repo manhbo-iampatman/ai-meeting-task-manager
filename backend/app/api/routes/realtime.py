@@ -20,7 +20,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from app.core.database import SessionLocal
 from app.core.realtime import board_room, manager, workspace_room
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token_claims, verify_password_version
 from app.models import Board, User, WorkspaceMember
 
 router = APIRouter(tags=["realtime"])
@@ -28,14 +28,18 @@ router = APIRouter(tags=["realtime"])
 AUTH_TIMEOUT_SEC = 10  # mở kết nối xong phải gửi token trong vòng 10 giây
 
 
-def _is_member(workspace_id: int | None, token: str | None) -> bool:
-    user_id = decode_access_token(token) if token else None
-    if user_id is None or workspace_id is None:
-        return False
+def _member_user_id(workspace_id: int | None, token: str | None) -> int | None:
+    claims = decode_access_token_claims(token) if token else None
+    if claims is None or workspace_id is None:
+        return None
+    user_id, pv = claims
     with SessionLocal() as db:
-        if db.get(User, user_id) is None:
-            return False
-        return db.get(WorkspaceMember, (workspace_id, user_id)) is not None
+        user = db.get(User, user_id)
+        if user is None or not verify_password_version(pv, user.password_hash):
+            return None
+        if db.get(WorkspaceMember, (workspace_id, user_id)) is None:
+            return None
+        return user_id
 
 
 def _board_workspace(board_id: int) -> int | None:
@@ -61,18 +65,27 @@ async def _serve(ws: WebSocket, room: str, workspace_id_of) -> None:
     await ws.accept()
     token = await _read_auth_token(ws)
     # Code CSDL là code đồng bộ → chạy ở luồng riêng để không chặn các kết nối khác
-    allowed = token is not None and await asyncio.to_thread(lambda: _is_member(workspace_id_of(), token))
-    if not allowed:
+    user_id = (
+        await asyncio.to_thread(lambda: _member_user_id(workspace_id_of(), token))
+        if token is not None
+        else None
+    )
+    if user_id is None:
         with contextlib.suppress(RuntimeError, WebSocketDisconnect):  # trình duyệt đã tự ngắt trước
             await ws.close(code=status.WS_1008_POLICY_VIOLATION)
         return
-    await ws.send_json({"type": "auth_ok"})
-    manager.join(room, ws)
+    try:
+        await ws.send_json({"type": "auth_ok"})
+    except (WebSocketDisconnect, RuntimeError):
+        return
+    manager.connect(room, ws, user_id)
     try:
         while True:
-            # Client có thể gửi "ping" để giữ kết nối; server không cần xử lý gì thêm
-            await ws.receive_text()
-    except WebSocketDisconnect:
+            # Client có thể gửi "ping" (hoặc khung nhị phân); server bỏ qua và chỉ thoát khi ngắt kết nối
+            msg = await ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+    except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         manager.disconnect(room, ws)
