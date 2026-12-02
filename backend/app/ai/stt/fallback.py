@@ -18,6 +18,20 @@ log = logging.getLogger(__name__)
 FALLBACK_MARK = "(dự phòng:"
 
 
+def merge_model_labels(*labels: str | None) -> str | None:
+    """Gộp tên mô hình của NHIỀU lần nhận dạng thành một nhãn cho cả bản ghi.
+
+    Online Meeting nhận dạng từng người một: chỉ cần MỘT người phải dùng Whisper dự phòng là cả bản ghi
+    mang nhãn dự phòng, để trang cuộc họp cảnh báo. (Trước 02/12 nhãn lấy theo người CUỐI CÙNG → người
+    trước bị dự phòng mà không ai biết, hoặc ngược lại.)
+    """
+    real = [label for label in labels if label]
+    for label in real:
+        if FALLBACK_MARK in label:
+            return label
+    return real[0] if real else None
+
+
 class FallbackSTTProvider:
     def __init__(self, primary, make_fallback: Callable[[], object] | None):
         self.primary = primary

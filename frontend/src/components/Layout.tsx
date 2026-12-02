@@ -7,6 +7,7 @@ import { resumePendingTracks } from '../lib/roomTrackUploader'
 import { errorMessage } from '../lib/utils'
 import { useAuth } from '../stores/auth'
 import Avatar from './Avatar'
+import UploadDroppedNotice from './call/UploadDroppedNotice'
 import Logo from './Logo'
 import Modal from './Modal'
 import NotificationBell from './NotificationBell'
@@ -113,6 +114,7 @@ export default function Layout() {
       <main key={pageKey} className="flex min-h-0 flex-1 animate-page flex-col">
         <Outlet />
       </main>
+      <UploadDroppedNotice />
 
       <Modal open={profileOpen} onClose={() => setProfileOpen(false)} label="Hồ sơ cá nhân">
         <form

@@ -21,6 +21,7 @@ from app.ai import audio_mix
 from app.ai.audio_safe import UnsafeAudioError, is_playlist_file
 from app.ai.postprocess import speaker_merge
 from app.ai.stt import get_stt_provider
+from app.ai.stt.fallback import merge_model_labels
 from app.core.database import SessionLocal
 from app.models import Meeting, MeetingRoom, MeetingStatus, MeetingTrack, Transcript
 from app.services.meeting_service import notify_meeting, upload_root
@@ -39,6 +40,11 @@ def track_offset(track: MeetingTrack, room: MeetingRoom) -> float:
     if room.recording_started_at is None:
         return 0.0
     return max(0.0, (track.started_at - room.recording_started_at).total_seconds())
+
+
+def _stt_error_text(e: Exception) -> str:
+    """Câu lỗi nhận dạng lưu vào `track.stt_error` và hiện ở trang cuộc họp."""
+    return f"{type(e).__name__}: {str(e)[:200]}"
 
 
 def _invoke_stt(stt, audio_path: str, on_progress, prompt: str | None, hotwords: str | None):
@@ -75,7 +81,7 @@ def transcribe_track(
     path = track_abspath(track)
     size_before = track.size  # trong lúc nhận dạng có thể vẫn còn khúc về thêm (người rớt mạng)
     if path is None or not path.exists() or size_before == 0:
-        track.segments, track.transcribed_size = [], size_before
+        track.segments, track.transcribed_size, track.stt_error = [], size_before, None
         return None
     if is_playlist_file(path):
         raise UnsafeAudioError("Từ chối file danh sách phát/manifest không hợp lệ")
@@ -102,6 +108,7 @@ def transcribe_track(
     )
     track.transcribed_size = size_before
     track.duration_sec = result.duration_sec
+    track.stt_error = None  # nhận dạng được → bỏ lỗi của lần trước (nếu có)
     return result.model
 
 
@@ -238,7 +245,8 @@ def process_online_meeting_job(meeting_id: int) -> dict:
             size_before = t.size
             try:
                 used = transcribe_track(stt, t, room, prompt, progress_for(i), hotwords=hotwords)
-                model = used or model
+                # Một người phải dùng Whisper dự phòng là cả bản ghi mang nhãn dự phòng (không lấy theo người cuối)
+                model = merge_model_labels(model, used)
                 if size_before > 0:
                     transcribed_ids.add(tid)
             except (StaleDataError, ObjectDeletedError):
@@ -246,7 +254,8 @@ def process_online_meeting_job(meeting_id: int) -> dict:
                 return {"skipped": "deleted"}
             except Exception as e:  # noqa: BLE001 — một file hỏng không được làm hỏng cả cuộc họp
                 log.exception("Cuộc họp %s: lỗi nhận dạng ghi âm của %s", meeting_id, speaker_name)
-                errors.append(f"{speaker_name}: {type(e).__name__}: {str(e)[:200]}")
+                message = _stt_error_text(e)
+                errors.append(f"{speaker_name}: {message}")
                 try:
                     t_fresh = db.scalar(
                         select(MeetingTrack)
@@ -257,6 +266,8 @@ def process_online_meeting_job(meeting_id: int) -> dict:
                         db.rollback()
                         return {"skipped": "deleted"}
                     t_fresh.segments, t_fresh.transcribed_size = [], t_fresh.size
+                    # Ghi lại lỗi để trang cuộc họp cảnh báo "thiếu lời của …" + nút thử lại phần người này
+                    t_fresh.stt_error = message
                 except (StaleDataError, ObjectDeletedError):
                     db.rollback()
                     return {"skipped": "deleted"}
@@ -379,7 +390,18 @@ def process_late_track_job(track_id: int, force: bool = False) -> dict:
             except Exception as e:  # noqa: BLE001
                 log.exception("Lỗi nhận dạng ghi âm đến muộn (track %s)", track_id)
                 db.rollback()
-                return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+                message = _stt_error_text(e)
+                # Trước đây chỉ ghi log → không ai biết bản ghi thiếu lời người này. Giờ báo lên trang cuộc họp.
+                try:
+                    failed = db.get(MeetingTrack, track_id)
+                    if failed is not None:
+                        failed.stt_error = message
+                        db.commit()
+                        if (mm := db.get(Meeting, meeting_id)) is not None:
+                            notify_meeting(mm)
+                except (StaleDataError, ObjectDeletedError):
+                    db.rollback()
+                return {"error": message}
             track.merged = False
             try:
                 db.commit()
@@ -495,7 +517,9 @@ def process_late_track_job(track_id: int, force: bool = False) -> dict:
         if mix_meta is not None:
             m.audio_path, m.audio_filename, m.audio_size, m.audio_mime = mix_meta
         duration = max((tr.duration_sec or 0.0) if tr else 0.0, mixed_duration)
-        tr = save_transcript(db, m, merged, model, duration, time.perf_counter() - t0)
+        # Gộp nhãn với lần nhận dạng trước: phần cũ hoặc phần mới dùng dự phòng thì vẫn giữ cảnh báo
+        label = merge_model_labels(tr.stt_model if tr else None, model)
+        tr = save_transcript(db, m, merged, label, duration, time.perf_counter() - t0)
         tr.edited = was_edited
         track.merged = True
         if m.status == MeetingStatus.FAILED:  # trước đó "không nhận ra lời nói" → giờ đã có

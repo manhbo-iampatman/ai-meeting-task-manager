@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from copy import deepcopy
+from datetime import date
 import logging
 import shutil
 import uuid
@@ -213,6 +214,24 @@ def set_transcript_from_text(db: Session, meeting: Meeting, text: str) -> None:
     db.add(tr)
     meeting.status = MeetingStatus.TRANSCRIBED
     meeting.progress = 100
+
+
+def reschedule_draft_dues(meeting: Meeting, old_date: date, new_date: date) -> None:
+    """Đổi ngày họp → tính lại hạn chót của các đầu việc CHƯA đẩy lên bảng (quyết định 02/12).
+
+    Hạn chót được tính từ câu gốc ("thứ Sáu tuần sau") theo ngày họp. Chỉ tính lại khi hạn hiện tại vẫn là
+    hạn hệ thống tự tính theo ngày CŨ — người duyệt đã tự chọn ngày khác thì giữ nguyên. Việc đã lên bảng
+    (accepted) không đổi: thẻ trên bảng có thể đã được sửa.
+    """
+    from app.ai.postprocess.vi_date_parser import parse_due
+
+    for d in meeting.extracted_tasks:
+        if d.status == ExtractedTaskStatus.ACCEPTED or not d.due_text:
+            continue
+        if d.due_date != parse_due(d.due_text, old_date).date:
+            continue  # người duyệt đã tự chọn hạn khác → không đè
+        due = parse_due(d.due_text, new_date)
+        d.due_date, d.due_approximate = due.date, due.approximate
 
 
 def notify_meeting(meeting: Meeting) -> None:

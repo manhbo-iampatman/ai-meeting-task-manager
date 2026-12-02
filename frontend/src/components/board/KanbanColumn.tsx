@@ -109,6 +109,7 @@ function KanbanColumn({
   toneIndex,
   dropIndex,
   canEdit,
+  canDeleteColumn,
   totalCount,
   onOpenTask,
 }: {
@@ -122,6 +123,8 @@ function KanbanColumn({
   dropIndex: number | null
   /** Người đang xem có được kéo thẻ này không (người làm / người tạo / trưởng nhóm) */
   canEdit: (t: Task) => boolean
+  /** Chỉ trưởng nhóm được xóa cột (backend cũng chặn) */
+  canDeleteColumn: boolean
   totalCount: number
   onOpenTask: (id: number) => void
 }) {
@@ -187,15 +190,17 @@ function KanbanColumn({
               >
                 {column.is_done ? 'Bỏ đánh dấu "hoàn thành"' : 'Đánh dấu là cột hoàn thành'}
               </button>
-              <button
-                className="block w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50"
-                onClick={() => {
-                  setMenu(false)
-                  if (confirm(`Xóa cột “${column.name}” và ${totalCount} thẻ trong cột?`)) remove.mutate()
-                }}
-              >
-                Xóa cột
-              </button>
+              {canDeleteColumn && (
+                <button
+                  className="block w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50"
+                  onClick={() => {
+                    setMenu(false)
+                    if (confirm(`Xóa cột “${column.name}” và ${totalCount} thẻ trong cột?`)) remove.mutate()
+                  }}
+                >
+                  Xóa cột
+                </button>
+              )}
             </div>
           )}
         </div>

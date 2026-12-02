@@ -39,6 +39,9 @@ type CallState = {
   deviceHelp: DeviceKind | null
   setBlocked: (kind: DeviceKind, blocked: boolean) => void
   openDeviceHelp: (kind: DeviceKind | null) => void
+  /** Ghi âm phòng họp còn dở bị BỎ vì máy chủ không bao giờ nhận nữa (vd. đã bị xóa khỏi nhóm) → báo một lần */
+  uploadDropped: string | null
+  setUploadDropped: (message: string | null) => void
 }
 
 export type DeviceKind = 'mic' | 'camera'
@@ -57,6 +60,7 @@ export const useCall = create<CallState>()((set) => ({
   miniPos: null,
   blocked: { mic: false, camera: false },
   deviceHelp: null,
+  uploadDropped: null,
   start: (session) =>
     set((s) => {
       const noiseSuppression = session.noiseSuppression ?? s.noiseSuppression
@@ -71,6 +75,7 @@ export const useCall = create<CallState>()((set) => ({
   finish: (ended) => set({ session: null, ended, deviceHelp: null }),
   setBlocked: (kind, value) => set((s) => (s.blocked[kind] === value ? s : { blocked: { ...s.blocked, [kind]: value } })),
   openDeviceHelp: (deviceHelp) => set({ deviceHelp }),
+  setUploadDropped: (uploadDropped) => set({ uploadDropped }),
   clearEnded: () => set({ ended: null }),
   setMiniPos: (miniPos) => set({ miniPos }),
   setNoiseSuppression: (noiseSuppression) =>

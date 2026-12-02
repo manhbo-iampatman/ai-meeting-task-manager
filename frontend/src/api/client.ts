@@ -53,6 +53,8 @@ export type HealthResponse = {
   backend: ComponentStatus
   database: ComponentStatus
   redis: ComponentStatus
+  worker: ComponentStatus
+  livekit: ComponentStatus
   gpu: ComponentStatus
   ai_config: { stt: string; whisper_model: string; llm: string }
 }

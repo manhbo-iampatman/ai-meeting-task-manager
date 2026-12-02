@@ -692,6 +692,16 @@ export default function ExtractedTasksView({
               ))}
             </select>
             <span className="text-xs text-slate-500">(cột đầu tiên)</span>
+            {/* Trước đây nút "Đẩy lên bảng" bị khóa mà không nói vì sao */}
+            {boards.length === 0 && (
+              <p className="w-full text-xs text-amber-700">
+                Nhóm chưa có bảng công việc nào nên chưa đẩy được.{' '}
+                <Link to={`/workspaces/${meeting.workspace_id}`} className="font-medium text-brand-600 hover:underline">
+                  Tạo bảng ở trang nhóm
+                </Link>{' '}
+                rồi quay lại đây.
+              </p>
+            )}
             <Button
               className="ml-auto"
               disabled={busy || pendingSaves > 0 || syncError !== null || chosen.length === 0 || !targetBoard}

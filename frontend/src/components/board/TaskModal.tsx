@@ -53,6 +53,9 @@ export default function TaskModal({ taskId, board, onClose }: { taskId: number; 
     },
   })
   const removeComment = useMutation({ mutationFn: deleteComment, onSuccess: refresh })
+  // Lỗi đầu tiên của từng khu vực (trước đây xóa thẻ / gửi / xóa bình luận lỗi thì không báo gì)
+  const formError = save.error || move.error || remove.error
+  const commentError = postComment.error || removeComment.error
 
   return (
     <Modal open onClose={onClose} wide>
@@ -134,6 +137,7 @@ export default function TaskModal({ taskId, board, onClose }: { taskId: number; 
                   Gửi
                 </Button>
               </form>
+              <ErrorText>{commentError && errorMessage(commentError)}</ErrorText>
               <ul className="mt-3 space-y-3">
                 {[...task.comments].reverse().map((c) => (
                   <li key={c.id} className="flex gap-2">
@@ -211,7 +215,8 @@ export default function TaskModal({ taskId, board, onClose }: { taskId: number; 
                   ))}
                 </select>
               </div>
-              <ErrorText>{(save.error || move.error) && errorMessage(save.error || move.error)}</ErrorText>
+              {/* Trước đây chỉ báo lỗi lưu / chuyển cột; xóa thẻ, gửi / xóa bình luận lỗi thì bấm mà không thấy gì */}
+              <ErrorText>{formError && errorMessage(formError)}</ErrorText>
               {editable && (
                 <Button
                   variant="secondary"

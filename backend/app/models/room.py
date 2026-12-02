@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -106,6 +106,9 @@ class MeetingTrack(Base):
     duration_sec: Mapped[float | None] = mapped_column(Float)
     # `segments` đã nằm trong bản ghi của cuộc họp chưa
     merged: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Lần nhận dạng gần nhất của người này bị LỖI (None = không lỗi). Trang cuộc họp cảnh báo + nút thử lại;
+    # trước đây lỗi chỉ ghi log → bản ghi thiếu lời người đó mà không ai biết.
+    stt_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     room: Mapped[MeetingRoom] = relationship(back_populates="tracks")

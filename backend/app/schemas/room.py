@@ -61,3 +61,4 @@ class MeetingTrackOut(BaseModel):
     has_audio: bool
     merged: bool  # lời của người này đã nằm trong bản ghi chưa
     pending: bool  # có ghi âm đến muộn đang chờ người duyệt bấm "Bổ sung"
+    stt_error: str | None = None  # nhận dạng ghi âm của người này bị lỗi → bản ghi đang thiếu lời họ

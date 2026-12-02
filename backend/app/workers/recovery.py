@@ -30,13 +30,14 @@ from rq.job import Job, JobStatus
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.queue import job_alive_key as alive_key
+from app.core.queue import job_has_heartbeat
 from app.models import Meeting, MeetingStatus
 from app.services.meeting_service import notify_meeting
 from app.workers.jobs import status_after_ai
 
 log = logging.getLogger(__name__)
 
-ALIVE_KEY_PREFIX = "meetflow:job-alive:"
 ALIVE_TTL_SEC = 60
 ALIVE_EVERY_SEC = 20
 
@@ -49,10 +50,6 @@ INTERRUPTED_SUMMARY = (
 
 # Việc chưa chạy, vẫn đang đợi đến lượt
 _WAITING = {JobStatus.CREATED, JobStatus.QUEUED, JobStatus.DEFERRED, JobStatus.SCHEDULED}
-
-
-def alive_key(job_id: str) -> str:
-    return f"{ALIVE_KEY_PREFIX}{job_id}"
 
 
 class JobHeartbeat:
@@ -114,7 +111,7 @@ def job_still_alive(connection: Any, job_id: str | None) -> bool:
     if status in _WAITING:
         return True
     if status == JobStatus.STARTED:
-        return bool(connection.exists(alive_key(job_id)))
+        return job_has_heartbeat(connection, job_id)
     return False  # finished / failed / stopped / canceled mà cuộc họp vẫn "đang xử lý" → kẹt
 
 

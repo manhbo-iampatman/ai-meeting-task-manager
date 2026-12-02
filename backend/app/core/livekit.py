@@ -247,6 +247,11 @@ class LiveKitAPI:
             },
         )
 
+    def room_count(self) -> int:
+        """Số phòng đang mở — dùng cho trang Trạng thái hệ thống để biết LiveKit còn trả lời không."""
+        data = self._call("ListRooms", {}, retry=False)
+        return len(data.get("rooms") or [])
+
     def delete_room(self, name: str) -> None:
         """Đóng phòng: mọi người đang ở trong bị ngắt kết nối ("Kết thúc cho mọi người")."""
         self._call("DeleteRoom", {"room": name})

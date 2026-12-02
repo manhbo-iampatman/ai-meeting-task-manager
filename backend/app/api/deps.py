@@ -61,11 +61,6 @@ def require_owner(m: WorkspaceMember) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Chỉ trưởng nhóm được làm thao tác này")
 
 
-def get_workspace_for_member(db: Session, workspace_id: int, user: User) -> tuple[Workspace, WorkspaceMember]:
-    m = get_membership(db, workspace_id, user)
-    return m.workspace, m
-
-
 def _has_membership(db: Session, workspace_id: int, user: User) -> bool:
     return (
         db.scalar(

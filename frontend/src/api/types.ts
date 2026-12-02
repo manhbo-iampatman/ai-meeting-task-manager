@@ -340,4 +340,6 @@ export type MeetingTrack = {
   merged: boolean
   /** Có ghi âm đến muộn đang chờ người duyệt bấm "Bổ sung" */
   pending: boolean
+  /** Nhận dạng ghi âm của người này bị lỗi → bản ghi đang THIẾU lời của họ (null = không lỗi) */
+  stt_error?: string | null
 }

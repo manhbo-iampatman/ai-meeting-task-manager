@@ -111,18 +111,6 @@ def load_audio(path: Path):
         return None
 
 
-def segment_rms(audio, start: float, end: float) -> float | None:
-    """Âm lượng trung bình (RMS) của đoạn [start, end] giây từ mảng âm thanh đã giải mã."""
-    if audio is None:
-        return None
-    import numpy as np
-
-    a, b = max(0, int(start * RATE)), min(len(audio), int(end * RATE))
-    if b <= a:
-        return None
-    return round(float(np.sqrt(np.mean(np.square(audio[a:b], dtype=np.float64)))), 5)
-
-
 def segments_rms(path: Path, intervals: list[tuple[float, float]]) -> list[float | None]:
     """Đo RMS của nhiều đoạn `[start, end]` bằng cách đọc file theo luồng (không nạp cả file vào RAM)."""
     if not intervals:

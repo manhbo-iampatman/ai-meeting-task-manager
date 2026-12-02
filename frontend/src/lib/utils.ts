@@ -1,5 +1,5 @@
 import { isAxiosError } from 'axios'
-import type { Priority } from '../api/types'
+import type { MeetingStatus, Priority } from '../api/types'
 
 /** Lấy thông báo lỗi dễ đọc từ response của backend. */
 export function errorMessage(err: unknown, fallback = 'Đã có lỗi xảy ra'): string {
@@ -110,4 +110,12 @@ export async function copyText(text: string): Promise<boolean> {
   } finally {
     ta.remove()
   }
+}
+
+/**
+ * Đã bấm Tóm tắt nhưng việc còn XẾP HÀNG chờ worker (worker đang bận cuộc họp khác / chưa bật).
+ * Bấm Tóm tắt là trạng thái đổi ngay sang `summarizing` với tiến độ 0; worker nhận việc mới đặt tiến độ ≥ 5.
+ */
+export function isSummaryQueued(status: MeetingStatus, progress?: number): boolean {
+  return status === 'summarizing' && progress === 0
 }

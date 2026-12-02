@@ -1,4 +1,4 @@
-"""API kiểm tra "sức khỏe" hệ thống: backend, PostgreSQL, Redis, GPU.
+"""API kiểm tra "sức khỏe" hệ thống: backend, PostgreSQL, Redis, worker AI, LiveKit, GPU.
 
 Dùng ở Giai đoạn 0 để biết các thành phần đã chạy chưa. Không bao giờ
 làm sập API — thành phần nào lỗi thì báo "error" kèm lý do.
@@ -7,9 +7,10 @@ làm sập API — thành phần nào lỗi thì báo "error" kèm lý do.
 from fastapi import APIRouter
 from sqlalchemy import text
 
+from app.core import livekit as lk
 from app.core.config import get_settings
 from app.core.database import engine
-from app.core.queue import redis_conn
+from app.core.queue import job_has_heartbeat, meeting_queue, redis_conn
 
 router = APIRouter(tags=["health"])
 
@@ -31,6 +32,43 @@ def _check_redis() -> dict:
         return {"status": "error", "detail": f"{type(e).__name__} — đã chạy 'docker compose up -d' chưa?"}
 
 
+def _check_worker(redis_ok: bool = True) -> dict:
+    """Worker AI (nhận dạng + tóm tắt) có đang chạy không. Trước 02/12 trang này không kiểm tra →
+    worker tắt mà vẫn báo "mọi thứ chạy", cuộc họp cứ đứng ở "Đang chờ xử lý"."""
+    if not redis_ok:  # Redis vừa không trả lời → hỏi lại chỉ mất thêm vài giây chờ, kết quả vẫn là lỗi
+        return {"status": "error", "detail": "Không hỏi được Redis nên chưa biết worker có chạy không"}
+    try:
+        from rq import Worker
+
+        workers = Worker.all(queue=meeting_queue)
+        waiting = meeting_queue.count
+        if not workers:
+            return {
+                "status": "error",
+                "detail": "Worker AI chưa chạy — trong thư mục backend chạy: python -m app.workers.worker"
+                + (f" ({waiting} việc đang chờ)" if waiting else ""),
+            }
+        busy = [job_id for w in workers if (job_id := w.get_current_job_id())]
+        if any(not job_has_heartbeat(redis_conn, job_id) for job_id in busy):
+            return {
+                "status": "error",
+                "detail": "Worker có vẻ đã tắt giữa chừng khi đang xử lý (không còn nhịp tim) — hãy bật lại worker",
+            }
+        state = f"đang xử lý {len(busy)} việc" if busy else "đang rảnh"
+        return {"status": "ok", "detail": f"{len(workers)} worker · {state}" + (f" · {waiting} việc chờ" if waiting else "")}
+    except Exception as e:  # noqa: BLE001
+        return {"status": "error", "detail": f"Không hỏi được Redis: {type(e).__name__}"}
+
+
+def _check_livekit() -> dict:
+    """Máy chủ phòng họp (LiveKit) có trả lời không — Online Meeting cần nó."""
+    try:
+        n = lk.get_livekit().room_count()
+        return {"status": "ok", "detail": f"{lk.http_base_url()} · {n} phòng đang mở"}
+    except Exception as e:  # noqa: BLE001
+        return {"status": "error", "detail": f"{type(e).__name__} — đã chạy 'docker compose up -d' chưa?"}
+
+
 def _check_gpu() -> dict:
     """Kiểm tra GPU qua CTranslate2 (thư viện lõi của faster-whisper)."""
     try:
@@ -47,11 +85,14 @@ def _check_gpu() -> dict:
 @router.get("/health")
 def health() -> dict:
     s = get_settings()
+    redis = _check_redis()
     return {
         "app": s.APP_NAME,
         "backend": {"status": "ok"},
         "database": _check_database(),
-        "redis": _check_redis(),
+        "redis": redis,
+        "worker": _check_worker(redis["status"] == "ok"),
+        "livekit": _check_livekit(),
         "gpu": _check_gpu(),
         "ai_config": {"stt": s.STT_PROVIDER, "whisper_model": s.WHISPER_MODEL, "llm": s.LLM_PROVIDER},
     }

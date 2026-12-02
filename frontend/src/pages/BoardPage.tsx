@@ -111,13 +111,16 @@ export default function BoardPage() {
             >
               Đổi tên
             </button>
-            <button
-              className="rounded-lg px-2 py-1 text-sm text-rose-600 hover:bg-rose-50 disabled:opacity-50"
-              disabled={remove.isPending}
-              onClick={() => confirm(`Xóa bảng “${board.name}” và toàn bộ thẻ?`) && remove.mutate()}
-            >
-              Xóa bảng
-            </button>
+            {/* Chỉ trưởng nhóm được xóa bảng (backend cũng chặn) → thành viên không thấy nút để khỏi bấm rồi bị lỗi 403 */}
+            {me.id === board.owner_id && (
+              <button
+                className="rounded-lg px-2 py-1 text-sm text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                disabled={remove.isPending}
+                onClick={() => confirm(`Xóa bảng “${board.name}” và toàn bộ thẻ?`) && remove.mutate()}
+              >
+                Xóa bảng
+              </button>
+            )}
           </div>
         </div>
 

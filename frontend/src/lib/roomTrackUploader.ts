@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { finishRoomTrack, uploadTrackChunk } from '../api/endpoints'
 import { useAuth } from '../stores/auth'
+import { useCall } from '../stores/call'
 import {
   addChunk,
   deleteChunks,
@@ -163,20 +164,28 @@ export class TrackUploader {
             }
             continue
           }
-          if (status === 401) {
-            // Hết phiên đăng nhập → GIỮ NGUYÊN ghi âm trong IndexedDB để khi đăng nhập lại sẽ tự gửi tiếp
-            this.suspendLocal()
-            return
-          }
-          if (status === 404) {
-            // Chỉ xóa khỏi IndexedDB khi chắc chắn track thuộc về đúng tài khoản hiện tại (track đã bị xóa trên máy chủ).
-            // Bản ghi cũ chưa gắn userId hoặc của tài khoản khác → giữ nguyên trong IndexedDB.
-            if (this.isConfirmedOwner()) this.finishLocal()
-            else this.suspendLocal()
-            return
-          }
-          if (status === 413) {
-            this.finishLocal() // vượt giới hạn kích thước máy chủ → không gửi được nữa
+          // Chỉ lỗi TẠM THỜI (mất mạng, máy chủ lỗi 5xx, 408, 429) mới thử lại. Mọi lỗi 4xx khác gửi lại bao nhiêu
+          // lần cũng vậy → dừng (trước 02/12 lỗi nào chưa được liệt kê thì cứ 15 giây thử lại mãi, hộp "Rời trang?" luôn bật).
+          const transient = status === undefined || status >= 500 || status === 408 || status === 429
+          if (!transient) {
+            if (status === 401 || ((status === 403 || status === 404) && !this.isConfirmedOwner())) {
+              // Hết phiên đăng nhập, hoặc chưa chắc track là của tài khoản đang đăng nhập → GIỮ NGUYÊN ghi âm
+              // trong IndexedDB để gửi tiếp khi đăng nhập lại đúng tài khoản
+              this.suspendLocal()
+            } else if (status === 400 || status === 403 || status === 404 || status === 409 || status === 413) {
+              // 400 khúc hỏng · 403 đã bị xóa khỏi nhóm · 404 track đã bị xóa · 409 (không kèm expected_seq) máy chủ
+              // đã chốt · 413 quá lớn → không bao giờ gửi được: dừng, xóa ghi âm tạm, giữ phần máy chủ đã nhận
+              this.finishLocal()
+              if (status === 403) {
+                useCall
+                  .getState()
+                  .setUploadDropped(
+                    'Bạn không còn ở trong nhóm nên phần ghi âm phòng họp còn lại không gửi được nữa và đã được xóa khỏi trình duyệt.',
+                  )
+              }
+            } else {
+              this.suspendLocal() // lỗi 4xx lạ: dừng nhưng GIỮ ghi âm, lần mở web sau sẽ thử gửi tiếp
+            }
             return
           }
           // Mất mạng hoặc máy chủ lỗi tạm thời → chờ rồi thử lại, KHÔNG bỏ khúc nào

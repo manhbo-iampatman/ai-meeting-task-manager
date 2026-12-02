@@ -15,7 +15,6 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     APP_NAME: str = "MeetFlow"
-    DEBUG: bool = True
 
     DATABASE_URL: str = "postgresql+psycopg://meetflow:meetflow@localhost:5433/meetflow"
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -65,7 +64,6 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SEC: int = 60
     # Giới hạn ký tự mỗi đoạn khi chia bản ghi dài. 0 = dùng mặc định của từng mô hình.
     LLM_CHUNK_CHARS: int = 0
-    GROQ_API_KEY: str = ""
 
     # --- Phòng họp trực tuyến "Online Meeting" (LiveKit) ---
     LIVEKIT_URL: str = "http://localhost:7880"  # backend gọi API quản lý phòng của LiveKit ở đây

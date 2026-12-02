@@ -104,6 +104,7 @@ def _track_out(t: MeetingTrack) -> MeetingTrackOut:
         merged=t.merged,
         # Đã nhận dạng xong phần đến muộn nhưng chưa đưa vào bản ghi (bản ghi đã sửa tay / đã tóm tắt)
         pending=bool(t.segments) and not t.merged and not t.has_new_audio,
+        stt_error=t.stt_error,
     )
 
 
@@ -204,11 +205,15 @@ def get_meeting(meeting_id: int, user: CurrentUser, db: DB):
 
 @router.patch("/meetings/{meeting_id}", response_model=MeetingDetail)
 def update_meeting(meeting_id: int, data: MeetingUpdate, user: CurrentUser, db: DB):
-    m = _get_meeting(db, meeting_id, user)
+    m = _get_meeting(db, meeting_id, user, for_update=True)
     review_service.require_reviewer(db, m, user)
     if data.title is not None:
         m.title = data.title.strip()
-    if data.meeting_date is not None:
+    if data.meeting_date is not None and data.meeting_date != m.meeting_date:
+        # AI đang tóm tắt dùng ngày họp CŨ để tính hạn chót → đổi lúc này thì kết quả sẽ lệch
+        if m.status in MeetingStatus.PROCESSING:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Cuộc họp đang được xử lý — đổi ngày họp sau khi xong nhé")
+        svc.reschedule_draft_dues(m, m.meeting_date, data.meeting_date)
         m.meeting_date = data.meeting_date
     db.commit()
     db.refresh(m)
@@ -411,7 +416,19 @@ def merge_late_track(meeting_id: int, track_id: int, user: CurrentUser, db: DB):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy ghi âm này")
     if m.status in MeetingStatus.PROCESSING:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cuộc họp đang được xử lý")
-    svc.enqueue_late_track(track.id, force=True)
+    # Nút "Thử lại phần của …" (nhận dạng người này bị lỗi) cũng đi đường này: xóa lỗi cũ TRƯỚC khi đưa
+    # vào hàng đợi để worker lỗi lần nữa thì ghi được lỗi mới; Redis tắt thì trả lại lỗi cũ.
+    prev_error = track.stt_error
+    if prev_error:
+        track.stt_error = None
+        db.commit()
+    try:
+        svc.enqueue_late_track(track.id, force=True)
+    except HTTPException:
+        if prev_error:
+            track.stt_error = prev_error
+            db.commit()
+        raise
     return _detail(m, db, user)
 
 

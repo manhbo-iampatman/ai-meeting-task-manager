@@ -1,13 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { getHealth, type ComponentStatus } from '../api/client'
 
-// Trang kiểm tra hệ thống (Giai đoạn 0): xem backend, CSDL, Redis, GPU đã chạy chưa.
+// Trang kiểm tra hệ thống: xem backend, CSDL, Redis, worker AI, LiveKit, GPU đã chạy chưa.
 // useQuery tự gọi API, tự gọi lại mỗi 5 giây (refetchInterval).
 
 const LABELS: Record<string, string> = {
   backend: 'Backend (FastAPI)',
   database: 'Cơ sở dữ liệu (PostgreSQL)',
   redis: 'Hàng đợi (Redis)',
+  worker: 'Worker AI (nhận dạng & tóm tắt)',
+  livekit: 'Phòng họp trực tuyến (LiveKit)',
   gpu: 'GPU (CUDA)',
 }
 
@@ -53,12 +55,12 @@ export default function StatusPage() {
 
         {data && (
           <ul className="divide-y divide-slate-100">
-            {(['backend', 'database', 'redis', 'gpu'] as const).map((key) => (
+            {(['backend', 'database', 'redis', 'worker', 'livekit', 'gpu'] as const).map((key) => (
               <li key={key} className="flex items-center justify-between gap-4 px-5 py-3">
                 <div className="min-w-0">
                   <div className="text-sm font-medium">{LABELS[key]}</div>
                   {data[key].detail && (
-                    <div className="truncate text-xs text-slate-500">{data[key].detail}</div>
+                    <div className="break-words text-xs text-slate-500">{data[key].detail}</div>
                   )}
                 </div>
                 <Badge s={data[key].status} />
