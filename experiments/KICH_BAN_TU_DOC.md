@@ -59,6 +59,41 @@ Mỗi bài đọc khoảng 45–75 giây.
 
 ---
 
+## Kịch bản 5 — Thử TOÀN BỘ luồng trên web: ghi âm → bản ghi → tóm tắt → đầu việc → lên bảng
+
+**Cách làm (khoảng 10 phút):**
+
+1. Mở MeetFlow (trên laptop: `http://localhost:5173`; trên điện thoại: link Ngrok khi đã chạy `start_web.bat`), đăng nhập, vào nhóm **"test"**.
+2. Bấm **Ghi âm trực tiếp** → cho phép dùng mic → bấm nút ghi → đọc bài bên dưới (khoảng 1,5–2 phút) → bấm **Dừng & xử lý**.
+3. Chờ trạng thái chuyển sang **"Đã có bản ghi"** (ElevenLabs xử lý chừng 10–20 giây). Ở thẻ Thông tin phải thấy *Nhận dạng: ElevenLabs Scribe v3 · đám mây*.
+4. Bấm **✨ Tóm tắt & tạo đầu việc** → xem tóm tắt và danh sách đầu việc → đối chiếu với bảng "Kết quả mong đợi" → duyệt → **Đẩy lên bảng**.
+
+> **[Mạnh]** Chào cả nhóm, mình bắt đầu buổi họp ngắn hôm nay nhé. Hôm nay có ba việc chính: chốt giao diện trang cuộc họp, chuẩn bị dữ liệu cho thực nghiệm, và lịch nộp báo cáo.
+>
+> **[Mạnh]** Đầu tiên là giao diện. Bản hiện tại mọi người thấy ổn rồi, nên mình chốt giữ nguyên bố cục, chỉ sửa lại màu nút cho dễ nhìn. Minh phụ trách sửa màu nút và kiểm tra lại trên điện thoại, xong trước thứ Sáu tuần này nhé.
+>
+> **[Mạnh]** Thứ hai là dữ liệu thực nghiệm. Nhóm cần ít nhất mười cuộc họp thật. Lan lên danh sách người tham gia và gửi lịch hẹn cho mọi người, hạn là thứ Hai tuần sau. Duy viết hướng dẫn gán nhãn bản ghi, khoảng cuối tuần này gửi mình xem trước. Còn phần cài Ollama và chạy thử mô hình Qwen thì để anh làm, anh sẽ xong trong tuần sau.
+>
+> **[Mạnh]** Thứ ba là báo cáo. Cả nhóm nộp bản nháp chương một và chương hai trước ngày 10 tháng 12. Anh Nam sẽ đọc và góp ý bản nháp trước ngày 15 tháng 12. Ngoài ra, bạn Hùng bên lớp khác nhận vẽ giúp sơ đồ use case, hạn là cuối tháng này.
+>
+> **[Mạnh]** Còn một vấn đề chưa chốt là có dùng dịch vụ nhận dạng giọng nói trên đám mây cho thực nghiệm hay không, cái này để buổi họp sau bàn tiếp. Có ai hỏi gì không? Không thì mình kết thúc ở đây, cảm ơn mọi người.
+
+**Kết quả mong đợi** (tính cho ngày họp **01/12/2026, thứ Ba** — thu ngày khác thì các hạn "thứ Sáu tuần này, cuối tuần…" dời theo):
+
+| # | Đầu việc | Người làm | Hạn chót | Thử điều gì |
+|---|---|---|---|---|
+| 1 | Sửa màu nút, kiểm tra trên điện thoại | **Lê Quang Minh** | 04/12/2026 (thứ Sáu tuần này) | Ghép tên "Minh" với thành viên |
+| 2 | Lên danh sách người tham gia, gửi lịch hẹn | **Trần Thị Lan** | 07/12/2026 (thứ Hai tuần sau) | Ngày tương đối |
+| 3 | Viết hướng dẫn gán nhãn bản ghi | **Phạm Đức Duy** | 06/12/2026 — có cờ *ước lượng* ("cuối tuần") | Hạn mơ hồ |
+| 4 | Cài Ollama, chạy thử Qwen | **Để trống** — có cờ *người nói tự nhận* ("để anh làm"); bạn chọn người ở màn hình duyệt | trong tuần sau (ước lượng hoặc để trống) | Câu tự nhận việc khi không biết ai nói |
+| 5 | Nộp bản nháp chương 1 và 2 | **Cả nhóm** (để trống) | 10/12/2026 | Việc của cả nhóm |
+| 6 | Đọc và góp ý bản nháp | **Nguyễn Văn Nam** ("anh Nam") | 15/12/2026 | Tên có xưng hô "anh" |
+| 7 | Vẽ sơ đồ use case | **"Hùng"** — không có trong nhóm → giao theo tên, hiện ở danh sách *tên chưa có người nhận* | 31/12/2026 — có cờ *ước lượng* ("cuối tháng") | Giao việc cho người chưa có tài khoản (F20/F21) |
+
+**Tóm tắt mong đợi:** quyết định *giữ nguyên bố cục giao diện, chỉ sửa màu nút*; vấn đề còn mở *có dùng nhận dạng trên đám mây cho thực nghiệm không*.
+
+---
+
 ## Thu xong thì làm gì
 
 Báo mình "đã thu xong" (kèm ghi chú chỗ đọc vấp nếu có). Mình sẽ:

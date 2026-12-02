@@ -82,8 +82,8 @@ function Pipeline({ m }: { m: MeetingDetail }) {
         m.source_type === 'text'
           ? 'Bản ghi (văn bản có sẵn)'
           : online
-            ? 'Chuyển giọng nói → văn bản, lần lượt từng người (Whisper), ghép theo thời gian'
-            : 'Chuyển giọng nói → văn bản (Whisper)',
+            ? 'Chuyển giọng nói → văn bản, lần lượt từng người, ghép theo thời gian'
+            : 'Chuyển giọng nói → văn bản',
       state: m.status === 'transcribing' ? 'active' : hasTranscript ? 'done' : m.status === 'failed' ? 'error' : 'idle',
     },
     {
@@ -115,7 +115,9 @@ function Pipeline({ m }: { m: MeetingDetail }) {
       {m.status === 'transcribing' && (
         <div className="mt-5">
           <div className="mb-1 flex justify-between text-xs text-slate-600">
-            <span>Đang nhận dạng giọng nói trên GPU…</span>
+            {/* Bộ nhận dạng chọn trong backend/.env (ElevenLabs / Gemini / Whisper) → ghi chung chung;
+                làm xong thì thẻ "Thông tin" ghi đúng bộ đã dùng */}
+            <span>Đang nhận dạng giọng nói…</span>
             <span>{m.progress}%</span>
           </div>
           <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
