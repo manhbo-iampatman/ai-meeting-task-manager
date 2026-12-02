@@ -184,12 +184,20 @@ def join_room(db: Session, room: MeetingRoom, user: User) -> tuple[str, bool]:
 
     joined_workspace = False
     if not is_member(db, room.workspace_id, user.id):
-        if user.id in (room.kicked_user_ids or []):
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                "Bạn đã bị xóa khỏi nhóm và không thể vào lại phòng họp này",
+        from app.models import Notification, Workspace
+        from app.services import block_service
+
+        # Bị trưởng nhóm xóa khỏi nhóm → link phòng họp (đang mở hay mở sau này) không cho vào lại,
+        # trừ khi trưởng nhóm đã mời lại bằng email
+        ws = db.get(Workspace, room.workspace_id)
+        if ws is not None:
+            block_service.require_not_blocked(
+                db,
+                ws,
+                user.id,
+                block_service.BLOCKED_ROOM_MESSAGE,
+                extra_blocked=user.id in (room.kicked_user_ids or []),
             )
-        from app.models import Notification
 
         try:
             with db.begin_nested():
@@ -200,6 +208,7 @@ def join_room(db: Session, room: MeetingRoom, user: User) -> tuple[str, bool]:
                     if n.payload.get("workspace_id") == room.workspace_id and n.payload.get("status") == "pending":
                         n.is_read = True
                         n.payload = {**n.payload, "status": "accepted"}
+                block_service.unblock(db, room.workspace_id, user.id)
                 db.flush()
             joined_workspace = True
         except IntegrityError:

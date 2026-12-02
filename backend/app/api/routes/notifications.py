@@ -12,6 +12,7 @@ from app.api.routes.workspaces import resolve_pending_invites
 from app.core.realtime import publish_event, workspace_room
 from app.models import Notification, User, Workspace, WorkspaceMember
 from app.schemas.common import ORMModel
+from app.services import block_service
 from app.services.notification_service import generate_due_notifications
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -120,6 +121,8 @@ def accept_workspace_invite(notification_id: int, user: CurrentUser, db: DB):
     n.is_read = True
     n.payload = {**n.payload, "status": "accepted"}
     resolve_pending_invites(db, ws.id, user.id)
+    # Được trưởng nhóm mời lại bằng email → gỡ khỏi danh sách chặn (nếu trước đó đã bị xóa khỏi nhóm)
+    block_service.unblock(db, ws.id, user.id)
 
     # Báo lại cho người mời biết thành viên mới đã đồng ý vào nhóm
     inviter_id = n.payload.get("inviter_id")

@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { LiveKitRoom } from '@livekit/components-react'
 import '@livekit/components-styles'
-import { ConnectionError, DisconnectReason } from 'livekit-client'
+import { ConnectionError, DisconnectReason, MediaDeviceFailure } from 'livekit-client'
 import { hasUnsentAudio, isRecordingActive } from '../../lib/roomTrackUploader'
 import { useCall, type CallSession } from '../../stores/call'
 import LiveRoom, { type CallMode } from './LiveRoom'
@@ -97,6 +97,15 @@ export default function ActiveCall({ session, mode }: { session: CallSession; mo
     [code, room.title],
   )
 
+  // Bật mic / cam lúc vừa vào phòng thất bại vì trình duyệt CHẶN → ghi nhận để LiveRoom hiện hướng dẫn bật lại
+  // (trước đây lỗi này bị bỏ qua: người dùng vào phòng, mic tắt mà không biết vì sao).
+  const onMediaDeviceFailure = useCallback((failure?: MediaDeviceFailure, kind?: MediaDeviceKind) => {
+    if (failure !== MediaDeviceFailure.PermissionDenied) return
+    const { setBlocked } = useCall.getState()
+    if (kind === 'videoinput') setBlocked('camera', true)
+    else setBlocked('mic', true)
+  }, [])
+
   // Cố định `options` lúc vào phòng (LiveKitRoom tự tạo lại Room nếu `options` đổi JSON giữa buổi);
   // thao tác gạt nóng "Khử ồn mạnh" trong phòng được áp trực tiếp qua `micTrack.applyConstraints` ở `LiveRoom`.
   const [initialNoiseSuppression] = useState(() => Boolean(session.noiseSuppression))
@@ -138,6 +147,7 @@ export default function ActiveCall({ session, mode }: { session: CallSession; mo
       options={lkOptions}
       onDisconnected={onDisconnected}
       onError={onError}
+      onMediaDeviceFailure={onMediaDeviceFailure}
     >
       <LiveRoom initial={room} mode={mode} />
     </LiveKitRoom>,

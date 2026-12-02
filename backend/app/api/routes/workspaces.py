@@ -36,7 +36,7 @@ from app.schemas.workspace import (
     WorkspaceSummary,
     WorkspaceUpdate,
 )
-from app.services import meeting_service, room_service
+from app.services import block_service, meeting_service, room_service
 from app.services.board_service import create_board_with_default_columns
 
 log = logging.getLogger(__name__)
@@ -181,6 +181,8 @@ def join_by_code(data: JoinIn, user: CurrentUser, db: DB):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Mã mời không hợp lệ hoặc đã bị đổi")
     existing = db.get(WorkspaceMember, (ws.id, user.id))
     if existing is None:
+        # Đã bị trưởng nhóm xóa → link mời cũ không còn tác dụng (trừ khi được mời lại bằng email)
+        block_service.require_not_blocked(db, ws, user.id, block_service.BLOCKED_JOIN_MESSAGE)
         added = False
         try:
             with db.begin_nested():
@@ -192,6 +194,7 @@ def join_by_code(data: JoinIn, user: CurrentUser, db: DB):
             if existing is None:
                 raise
         resolve_pending_invites(db, ws.id, user.id)
+        block_service.unblock(db, ws.id, user.id)
         db.commit()
         if added:
             publish_event(workspace_room(ws.id), {"type": "members_updated"})
@@ -330,6 +333,7 @@ def remove_member(workspace_id: int, user_id: int, user: CurrentUser, db: DB, ba
             )
         for open_room in open_rooms:
             if user_id != user.id:
+                # (Danh sách cũ theo từng phòng — giữ lại; danh sách chặn của NHÓM bên dưới mới là chính)
                 kicked = list(open_room.kicked_user_ids or [])
                 if user_id not in kicked:
                     # Gán list mới để SQLAlchemy nhận biết thay đổi trên cột ARRAY(Integer)
@@ -353,6 +357,9 @@ def remove_member(workspace_id: int, user_id: int, user: CurrentUser, db: DB, ba
                     },
                 )
             )
+    if user_id != user.id:
+        # Trưởng nhóm xóa (không phải tự rời) → chặn vào lại bằng link mời / link phòng họp, kể cả phòng mở sau này
+        block_service.block(db, workspace_id, user_id)
     db.delete(target)
     db.commit()
     # Ngắt ngay mọi WebSocket của thành viên vừa rời/bị xóa để không lộ sự kiện nhóm hoặc mã phòng họp

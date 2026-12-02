@@ -5,8 +5,10 @@ import { PreJoin, type LocalUserChoices } from '@livekit/components-react'
 import '@livekit/components-styles'
 import { ArrowLeft, ArrowRight, AudioLines, Video } from 'lucide-react'
 import { getOpenRoom, getRoom, getWorkspace, joinRoom, openRoom } from '../api/endpoints'
+import { DeviceBlockedHelp } from '../components/DeviceBlockedHelp'
 import { Button, ErrorText, Spinner } from '../components/ui'
 import { unlockRecordingAudioContext } from '../lib/audioUnlock'
+import { SYSTEM_BLOCKED_MESSAGE, deviceErrorMessage, isPermissionDenied, useDevicePermission } from '../lib/devicePermission'
 import { hasUnsentAudio } from '../lib/roomTrackUploader'
 import { errorMessage } from '../lib/utils'
 import { useAuth } from '../stores/auth'
@@ -138,6 +140,30 @@ function Lobby({
   const [preferredMic, setPreferredMic] = useState<PreferredMic | null>(null)
   const insecureContext = typeof window !== 'undefined' && !window.isSecureContext
 
+  // ---- Trình duyệt đang CHẶN mic / camera (người dùng đã bấm "Chặn") → chỉ chỗ bật lại ----
+  const micPerm = useDevicePermission('microphone')
+  const camPerm = useDevicePermission('camera')
+  const [micDeniedErr, setMicDeniedErr] = useState(false) // trình duyệt không hỏi được quyền → dựa vào lỗi
+  const [camDeniedErr, setCamDeniedErr] = useState(false)
+  // Mic bật sẵn nên bị chặn là báo ngay; camera tắt sẵn nên chỉ báo khi người dùng thử bật mà bị chặn
+  const micBlocked = !insecureContext && (micPerm === 'denied' || (micPerm !== 'granted' && micDeniedErr))
+  const camBlocked = !insecureContext && camDeniedErr && camPerm !== 'granted'
+  const onPreviewError = (e: Error) => {
+    if (isPermissionDenied(e) && (micPerm === 'granted' || camPerm === 'granted') && micPerm !== 'denied' && camPerm !== 'denied') {
+      // Trình duyệt đã cho phép mà vẫn bị từ chối → hệ điều hành đang chặn trình duyệt
+      onDeviceError(SYSTEM_BLOCKED_MESSAGE)
+      return
+    }
+    if (isPermissionDenied(e)) {
+      // Lỗi không nói rõ thiết bị nào → hỏi trình duyệt; không hỏi được thì đoán là mic (mặc định bật)
+      if (camPerm === 'denied' && micPerm !== 'denied') setCamDeniedErr(true)
+      else setMicDeniedErr(true)
+      onDeviceError('')
+      return
+    }
+    onDeviceError(deviceErrorMessage(e))
+  }
+
   useEffect(() => {
     // Tải trước gói giao diện phòng họp trong lúc người dùng xem trước mic / cam ở màn hình chờ
     void import('../components/room/ActiveCall')
@@ -226,7 +252,12 @@ function Lobby({
       choices.audioEnabled && isVirtualOrDefault && preferredMic
         ? { ...choices, audioDeviceId: preferredMic.realDeviceId }
         : choices
-    onSubmit(resolvedChoices)
+    // Đang bị chặn thì vào phòng với mic / camera TẮT → nút trong phòng hiện đúng trạng thái
+    onSubmit({
+      ...resolvedChoices,
+      audioEnabled: resolvedChoices.audioEnabled && !micBlocked,
+      videoEnabled: resolvedChoices.videoEnabled && !camBlocked,
+    })
   }
 
   return (
@@ -262,9 +293,19 @@ function Lobby({
           userLabel="Tên"
           onValidate={() => !pending && !blocked}
           onSubmit={handleSubmit}
-          onError={(e) => onDeviceError(`Không mở được mic / camera: ${e.message}. Bạn vẫn vào phòng được, rồi bật lại sau.`)}
+          onError={onPreviewError}
         />
       </div>
+      {micBlocked && (
+        <div className="mt-3">
+          <DeviceBlockedHelp device="micro" extra="Bạn vẫn vào phòng được để nghe; mic sẽ tắt cho tới khi bạn cho phép lại." />
+        </div>
+      )}
+      {camBlocked && (
+        <div className="mt-3">
+          <DeviceBlockedHelp device="camera" />
+        </div>
+      )}
       <div className="glass mt-3 flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-slate-800">
@@ -304,7 +345,7 @@ function Lobby({
         <ErrorText>{error}</ErrorText>
       </div>
       <p className="mt-3 text-xs text-slate-500">
-        Mic bật sẵn, camera tắt sẵn — đổi ngay ở trên nếu muốn. Nên đeo tai nghe để mic không thu lại tiếng người khác.
+        {micBlocked ? 'Camera tắt sẵn' : 'Mic bật sẵn, camera tắt sẵn'} — đổi ngay ở trên nếu muốn. Nên đeo tai nghe để mic không thu lại tiếng người khác.
       </p>
     </div>
   )

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import ARRAY, DateTime, ForeignKey, String, func
+from sqlalchemy import ARRAY, DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -18,6 +18,9 @@ class Workspace(TimestampMixin, Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     # Mã mời: ai có link /join/<mã> thì vào được nhóm
     invite_code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    # Danh sách chặn: người bị trưởng nhóm XÓA không tự vào lại được bằng link mời / link phòng họp.
+    # Trưởng nhóm mời lại bằng email thì được vào và tự gỡ chặn (xem services/block_service.py).
+    blocked_user_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list, server_default="{}")
 
     members: Mapped[list["WorkspaceMember"]] = relationship(
         back_populates="workspace", cascade="all, delete-orphan", passive_deletes=True

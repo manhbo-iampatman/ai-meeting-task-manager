@@ -252,7 +252,10 @@ export default function WorkspacePage() {
                     disabled={remove.isPending}
                     onClick={() => {
                       const self = m.user.id === me.id
-                      if (confirm(self ? 'Rời khỏi nhóm này?' : `Xóa ${m.user.full_name} khỏi nhóm?`)) {
+                      const question = self
+                        ? 'Rời khỏi nhóm này?'
+                        : `Xóa ${m.user.full_name} khỏi nhóm?\n\nNgười này sẽ KHÔNG tự vào lại được bằng link mời hay link phòng họp. Muốn cho vào lại: mời bằng email.`
+                      if (confirm(question)) {
                         remove.mutate(m.user.id, { onSuccess: () => self && navigate('/') })
                       }
                     }}

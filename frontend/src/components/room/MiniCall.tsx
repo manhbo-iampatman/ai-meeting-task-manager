@@ -34,12 +34,17 @@ export default function MiniCall({
   recorderError,
   narrow,
   onLeave,
+  micBlocked,
+  onDeviceError,
 }: {
   room: Room
   recording: RecordingState
   recorderError: boolean
   narrow: boolean
   onLeave: () => void
+  /** trình duyệt đang chặn mic → chấm vàng "!" trên nút mic */
+  micBlocked: boolean
+  onDeviceError: (source: Track.Source, error: Error) => void
 }) {
   const navigate = useNavigate()
   const expand = () => navigate(`/room/${room.code}`)
@@ -161,7 +166,7 @@ export default function MiniCall({
 
       {/* Nút */}
       <div className={`flex items-center justify-center gap-2 ${narrow ? 'py-1.5' : 'py-2'}`}>
-        <MiniMicButton className={btn} iconClass={icon} />
+        <MiniMicButton className={btn} iconClass={icon} blocked={micBlocked} onDeviceError={onDeviceError} />
         <button
           type="button"
           data-no-drag
@@ -177,16 +182,29 @@ export default function MiniCall({
   )
 }
 
-function MiniMicButton({ className, iconClass }: { className: string; iconClass: string }) {
-  const { toggle, enabled, pending } = useTrackToggle({ source: Track.Source.Microphone })
-  const label = enabled ? 'Tắt mic' : 'Bật mic'
+function MiniMicButton({
+  className,
+  iconClass,
+  blocked,
+  onDeviceError,
+}: {
+  className: string
+  iconClass: string
+  blocked: boolean
+  onDeviceError: (source: Track.Source, error: Error) => void
+}) {
+  const { toggle, enabled, pending } = useTrackToggle({
+    source: Track.Source.Microphone,
+    onDeviceError: (e) => onDeviceError(Track.Source.Microphone, e),
+  })
+  const label = blocked ? 'Bật mic (trình duyệt đang chặn — bấm để xem cách bật)' : enabled ? 'Tắt mic' : 'Bật mic'
   return (
     <button
       type="button"
       data-no-drag
       disabled={pending}
       onClick={() => void toggle()}
-      className={`flex items-center justify-center rounded-full text-white transition disabled:opacity-50 ${
+      className={`relative flex items-center justify-center rounded-full text-white transition disabled:opacity-50 ${
         enabled ? 'bg-[var(--room-button)] hover:bg-[var(--room-button-hover)]' : 'bg-rose-500 hover:bg-rose-400'
       } ${className}`}
       title={label}
@@ -194,6 +212,11 @@ function MiniMicButton({ className, iconClass }: { className: string; iconClass:
       aria-pressed={!enabled}
     >
       {enabled ? <Mic className={iconClass} aria-hidden="true" /> : <MicOff className={iconClass} aria-hidden="true" />}
+      {blocked && (
+        <span className="absolute -top-0.5 -right-0.5 flex size-3.5 items-center justify-center rounded-full bg-amber-400 text-[9px] font-bold text-black" aria-hidden="true">
+          !
+        </span>
+      )}
     </button>
   )
 }

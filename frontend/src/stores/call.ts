@@ -33,7 +33,15 @@ type CallState = {
   clearEnded: () => void
   setMiniPos: (p: MiniPos) => void
   setNoiseSuppression: (enabled: boolean) => void
+  /** Trình duyệt đang CHẶN mic / camera của MeetFlow (người dùng đã bấm "Chặn" khi được hỏi). */
+  blocked: { mic: boolean; camera: boolean }
+  /** Đang mở hộp hướng dẫn bật lại quyền cho thiết bị nào */
+  deviceHelp: DeviceKind | null
+  setBlocked: (kind: DeviceKind, blocked: boolean) => void
+  openDeviceHelp: (kind: DeviceKind | null) => void
 }
+
+export type DeviceKind = 'mic' | 'camera'
 
 /**
  * Cuộc họp Online Meeting đang diễn ra (phương án B).
@@ -47,12 +55,22 @@ export const useCall = create<CallState>()((set) => ({
   noiseSuppression: false,
   ended: null,
   miniPos: null,
+  blocked: { mic: false, camera: false },
+  deviceHelp: null,
   start: (session) =>
     set((s) => {
       const noiseSuppression = session.noiseSuppression ?? s.noiseSuppression
-      return { session: { ...session, noiseSuppression }, noiseSuppression, ended: null }
+      return {
+        session: { ...session, noiseSuppression },
+        noiseSuppression,
+        ended: null,
+        blocked: { mic: false, camera: false },
+        deviceHelp: null,
+      }
     }),
-  finish: (ended) => set({ session: null, ended }),
+  finish: (ended) => set({ session: null, ended, deviceHelp: null }),
+  setBlocked: (kind, value) => set((s) => (s.blocked[kind] === value ? s : { blocked: { ...s.blocked, [kind]: value } })),
+  openDeviceHelp: (deviceHelp) => set({ deviceHelp }),
   clearEnded: () => set({ ended: null }),
   setMiniPos: (miniPos) => set({ miniPos }),
   setNoiseSuppression: (noiseSuppression) =>

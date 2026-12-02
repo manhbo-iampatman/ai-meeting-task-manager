@@ -67,14 +67,22 @@ function RoundButton({
 function MediaToggle({
   source,
   narrow,
+  blocked = false,
+  onDeviceError,
 }: {
   source: Track.Source.Microphone | Track.Source.Camera | Track.Source.ScreenShare
   narrow: boolean
+  /** trình duyệt đang chặn thiết bị này → chấm vàng "!" trên nút */
+  blocked?: boolean
+  /** bật thiết bị thất bại (bị chặn, đang bị ứng dụng khác dùng…) → LiveRoom hiện hướng dẫn */
+  onDeviceError?: (source: Track.Source, error: Error) => void
 }) {
   const isScreen = source === Track.Source.ScreenShare
   const { enabled, pending, toggle } = useTrackToggle({
     source,
     captureOptions: isScreen ? { audio: false, selfBrowserSurface: 'include' } : undefined,
+    // Trước đây lỗi bị "nuốt": bấm Bật mic khi trình duyệt chặn thì không có gì xảy ra
+    onDeviceError: (e) => onDeviceError?.(source, e),
   })
   const label =
     source === Track.Source.Microphone
@@ -99,8 +107,19 @@ function MediaToggle({
       <MonitorUp className="size-5" />
     )
   const button = (
-    <RoundButton label={label} danger={!isScreen && !enabled} active={isScreen && enabled} disabled={pending} onClick={() => void toggle()}>
+    <RoundButton
+      label={blocked ? `${label} (trình duyệt đang chặn — bấm để xem cách bật)` : label}
+      danger={!isScreen && !enabled}
+      active={isScreen && enabled}
+      disabled={pending}
+      onClick={() => void toggle()}
+    >
       {icon}
+      {blocked && (
+        <span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-amber-400 text-[10px] font-bold text-black" aria-hidden="true">
+          !
+        </span>
+      )}
     </RoundButton>
   )
   if (isScreen || narrow) return button
@@ -145,6 +164,9 @@ export type ControlActions = {
   onPanel: (p: PanelKind | null) => void
   participantCount: number
   raisedCount: number
+  /** trình duyệt đang chặn mic / camera */
+  blocked: { mic: boolean; camera: boolean }
+  onDeviceError: (source: Track.Source, error: Error) => void
 }
 
 function RecordButton({ recording, onStart, onStop, busy }: { recording: RecordingState; onStart: () => void; onStop: () => void; busy: boolean }) {
@@ -265,9 +287,9 @@ export function DesktopControls(a: ControlActions) {
         <span className="text-white/80">{a.room.title}</span>
       </div>
       <div className="flex items-center gap-2.5">
-        <MediaToggle source={Track.Source.Microphone} narrow={false} />
-        <MediaToggle source={Track.Source.Camera} narrow={false} />
-        {CAN_SHARE_SCREEN && <MediaToggle source={Track.Source.ScreenShare} narrow={false} />}
+        <MediaToggle source={Track.Source.Microphone} narrow={false} blocked={a.blocked.mic} onDeviceError={a.onDeviceError} />
+        <MediaToggle source={Track.Source.Camera} narrow={false} blocked={a.blocked.camera} onDeviceError={a.onDeviceError} />
+        {CAN_SHARE_SCREEN && <MediaToggle source={Track.Source.ScreenShare} narrow={false} onDeviceError={a.onDeviceError} />}
         <NoiseSuppressionButton enabled={a.noiseSuppression} onToggle={a.onToggleNoiseSuppression} />
         <HandButton raised={a.handRaised} onToggle={a.onToggleHand} />
         {a.room.can_control && (
@@ -300,8 +322,8 @@ export function MobileControls(a: ControlActions) {
   return (
     <>
       <div className="flex shrink-0 items-center justify-center gap-2.5 px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <MediaToggle source={Track.Source.Microphone} narrow />
-        <MediaToggle source={Track.Source.Camera} narrow />
+        <MediaToggle source={Track.Source.Microphone} narrow blocked={a.blocked.mic} onDeviceError={a.onDeviceError} />
+        <MediaToggle source={Track.Source.Camera} narrow blocked={a.blocked.camera} onDeviceError={a.onDeviceError} />
         <HandButton raised={a.handRaised} onToggle={a.onToggleHand} />
         <RoundButton label="Thêm tùy chọn" onClick={() => setSheet(true)}>
           <EllipsisVertical className="size-5" aria-hidden="true" />

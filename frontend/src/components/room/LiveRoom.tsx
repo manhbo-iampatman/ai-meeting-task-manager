@@ -11,13 +11,21 @@ import {
   useRoomInfo,
 } from '@livekit/components-react'
 import { RoomEvent, Track } from 'livekit-client'
-import { Hand } from 'lucide-react'
+import { Hand, MicOff } from 'lucide-react'
 import { endRoom, getRoom, leaveRoom, startRoomRecording, stopRoomRecording } from '../../api/endpoints'
 import type { RecordingState, Room } from '../../api/types'
 import { useRoomRecorder } from '../../hooks/useRoomRecorder'
 import { getRecordingAudioContext, unlockRecordingAudioContext } from '../../lib/audioUnlock'
+import {
+  SYSTEM_BLOCKED_MESSAGE,
+  deviceErrorMessage,
+  isPermissionDenied,
+  useDevicePermission,
+  type PermissionState,
+} from '../../lib/devicePermission'
 import { errorMessage } from '../../lib/utils'
 import { useCall } from '../../stores/call'
+import { DeviceBlockedDialog } from '../DeviceBlockedHelp'
 import { Button } from '../ui'
 import MeetingStage from './MeetingStage'
 import MiniCall from './MiniCall'
@@ -64,7 +72,7 @@ export default function LiveRoom({ initial, mode }: { initial: Room; mode: CallM
   const recording =
     metaRecording && RECORDING_RANK[metaRecording] > RECORDING_RANK[room.recording] ? metaRecording : room.recording
   const participants = useParticipants()
-  const { localParticipant, isScreenShareEnabled, isMicrophoneEnabled } = useLocalParticipant()
+  const { localParticipant, isScreenShareEnabled, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant()
   const lkRoom = useRoomContext()
   const narrow = useIsNarrow()
   const [panel, setPanel] = useState<PanelKind | null>(null)
@@ -194,6 +202,63 @@ export default function LiveRoom({ initial, mode }: { initial: Room; mode: CallM
 
   const recorder = useRoomRecorder(code, recording, micTrack)
 
+  // ---- Trình duyệt CHẶN mic / camera (người dùng đã bấm "Chặn" khi được hỏi) ----
+  // Trang web không tự mở lại được: chỉ có thể báo rõ + chỉ chỗ bấm. Nguồn tin: hỏi quyền của trình duyệt
+  // (`useDevicePermission`), lỗi khi bấm Bật mic / camera (`onDeviceError`) và lỗi lúc vừa vào phòng (ActiveCall).
+  const blocked = useCall((s) => s.blocked)
+  const deviceHelp = useCall((s) => s.deviceHelp)
+  const micPerm = useDevicePermission('microphone')
+  const camPerm = useDevicePermission('camera')
+  const prevPerm = useRef<{ mic: PermissionState; camera: PermissionState }>({ mic: 'unknown', camera: 'unknown' })
+  useEffect(() => {
+    const { setBlocked, openDeviceHelp, blocked: cur, deviceHelp: help } = useCall.getState()
+    const check = (kind: 'mic' | 'camera', perm: PermissionState, allowedText: string) => {
+      const prev = prevPerm.current[kind]
+      prevPerm.current[kind] = perm
+      if (perm === prev) return
+      if (perm === 'denied') {
+        setBlocked(kind, true)
+        return
+      }
+      // Người dùng vừa ĐỔI từ "Chặn" sang cho phép trong cài đặt trình duyệt → chỉ báo, KHÔNG tự bật mic
+      // (họ tự bấm khi sẵn sàng). Chỉ tính khi trước đó thật sự là "denied" để không báo nhầm lúc vừa vào phòng.
+      if (cur[kind] && prev === 'denied' && (perm === 'granted' || perm === 'prompt')) {
+        setBlocked(kind, false)
+        if (help === kind) openDeviceHelp(null)
+        pushToast(allowedText, 'info', 8000)
+      }
+    }
+    check('mic', micPerm, 'Đã cho phép micro — bấm Bật mic khi bạn muốn nói')
+    check('camera', camPerm, 'Đã cho phép camera — bấm Bật camera khi bạn muốn')
+  }, [micPerm, camPerm, pushToast])
+  // Bật được thật rồi (vd. trình duyệt không báo đổi quyền) → bỏ cờ chặn
+  useEffect(() => {
+    if (isMicrophoneEnabled) useCall.getState().setBlocked('mic', false)
+  }, [isMicrophoneEnabled])
+  useEffect(() => {
+    if (isCameraEnabled) useCall.getState().setBlocked('camera', false)
+  }, [isCameraEnabled])
+  const onDeviceError = useCallback(
+    (source: Track.Source, error: Error) => {
+      if (source === Track.Source.ScreenShare) {
+        // Bấm "Hủy" ở hộp chọn màn hình cũng báo NotAllowedError → không phải lỗi, im lặng
+        if (!isPermissionDenied(error)) pushToast(`Không chia sẻ được màn hình: ${errorMessage(error)}`, 'warn', 8000)
+        return
+      }
+      const kind = source === Track.Source.Camera ? 'camera' : 'mic'
+      if (isPermissionDenied(error) && (kind === 'mic' ? micPerm : camPerm) === 'granted') {
+        pushToast(SYSTEM_BLOCKED_MESSAGE, 'warn', 15000) // trình duyệt cho phép nhưng hệ điều hành chặn
+        return
+      }
+      if (isPermissionDenied(error)) {
+        useCall.getState().setBlocked(kind, true)
+        useCall.getState().openDeviceHelp(kind)
+      } else pushToast(deviceErrorMessage(error), 'warn', 9000)
+    },
+    [pushToast, micPerm, camPerm],
+  )
+  const openMicHelp = () => useCall.getState().openDeviceHelp('mic')
+
   const onDone = (r: Room) => qc.setQueryData(['room-info', code], r)
   const onFail = (e: unknown) => pushToast(errorMessage(e), 'warn', 8000)
   const start = useMutation({ mutationFn: () => startRoomRecording(code), onSuccess: onDone, onError: onFail })
@@ -306,6 +371,8 @@ export default function LiveRoom({ initial, mode }: { initial: Room; mode: CallM
     onPanel: setPanel,
     participantCount: participants.length,
     raisedCount,
+    blocked,
+    onDeviceError,
   }
 
   return (
@@ -332,6 +399,31 @@ export default function LiveRoom({ initial, mode }: { initial: Room; mode: CallM
               </span>
             )}
           </div>
+
+          {blocked.mic && (
+            <div
+              className={`mx-3 mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl px-3 py-1.5 text-xs font-medium sm:mx-4 ${
+                recording === 'on' ? 'bg-amber-400 text-black' : 'bg-white/10 text-white'
+              }`}
+              role="alert"
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <MicOff className="size-4 shrink-0" aria-hidden="true" />
+                {recording === 'on'
+                  ? 'Phòng đang ghi âm nhưng trình duyệt đang chặn micro của bạn — lời bạn nói sẽ KHÔNG được ghi lại.'
+                  : 'Trình duyệt đang chặn micro của bạn — mọi người không nghe được bạn.'}
+              </span>
+              <button
+                type="button"
+                onClick={openMicHelp}
+                className={`shrink-0 rounded-full px-2.5 py-0.5 font-semibold underline-offset-2 transition hover:underline ${
+                  recording === 'on' ? 'bg-black/10' : 'bg-white/15'
+                }`}
+              >
+                Cách bật lại
+              </button>
+            </div>
+          )}
 
           {showMicSilentWarning && (
             <div className="mx-3 mb-1 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-medium text-black sm:mx-4">
@@ -375,7 +467,15 @@ export default function LiveRoom({ initial, mode }: { initial: Room; mode: CallM
           {narrow ? <MobileControls {...controls} /> : <DesktopControls {...controls} />}
         </div>
       ) : (
-        <MiniCall room={room} recording={recording} recorderError={recorder === 'error' && recording === 'on'} narrow={narrow} onLeave={onLeave} />
+        <MiniCall
+          room={room}
+          recording={recording}
+          recorderError={recorder === 'error' && recording === 'on'}
+          narrow={narrow}
+          onLeave={onLeave}
+          micBlocked={blocked.mic}
+          onDeviceError={onDeviceError}
+        />
       )}
 
       {/* Thông báo nổi (cả khi thu nhỏ: ai giơ tay, đổi chủ phòng… vẫn báo) */}
@@ -432,6 +532,11 @@ export default function LiveRoom({ initial, mode }: { initial: Room; mode: CallM
             </div>
           </div>
         </div>
+      )}
+
+      {/* Trình duyệt chặn mic / camera: chỉ đúng chỗ bấm để bật lại */}
+      {deviceHelp && (
+        <DeviceBlockedDialog device={deviceHelp === 'mic' ? 'micro' : 'camera'} onClose={() => useCall.getState().openDeviceHelp(null)} />
       )}
 
       <RoomAudioRenderer />
