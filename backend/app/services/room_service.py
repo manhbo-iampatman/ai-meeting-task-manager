@@ -171,7 +171,7 @@ def open_room(db: Session, workspace_id: int, user: User, title: str | None) -> 
         log.error("Không tạo được phòng LiveKit: %s", e)
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
-            "Chưa bật máy chủ phòng họp (LiveKit). Hãy mở Docker Desktop rồi chạy: docker compose up -d",
+            "Chưa bật máy chủ phòng họp (LiveKit). Hãy mở Docker Desktop rồi chạy: docker compose --profile lan up -d",
         ) from e
     return room, True
 

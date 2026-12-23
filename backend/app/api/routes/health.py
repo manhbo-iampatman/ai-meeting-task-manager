@@ -66,7 +66,7 @@ def _check_livekit() -> dict:
         n = lk.get_livekit().room_count()
         return {"status": "ok", "detail": f"{lk.http_base_url()} · {n} phòng đang mở"}
     except Exception as e:  # noqa: BLE001
-        return {"status": "error", "detail": f"{type(e).__name__} — đã chạy 'docker compose up -d' chưa?"}
+        return {"status": "error", "detail": f"{type(e).__name__} — đã chạy 'docker compose --profile lan up -d' chưa?"}
 
 
 def _check_gpu() -> dict:

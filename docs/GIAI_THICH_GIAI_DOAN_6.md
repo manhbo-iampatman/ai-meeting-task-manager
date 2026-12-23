@@ -29,7 +29,7 @@ Mọi quyết định sản phẩm (ai được vào, ai được ghi, chờ bao
 
 **Chỉ thử trên máy mình** (localhost vẫn bật được cam / mic):
 ```
-docker compose up -d          # thêm container meetflow-livekit
+docker compose --profile lan up -d      # thêm container meetflow-livekit
 cd backend && alembic upgrade head      # 2 bảng mới
 # khởi động lại Backend API + Worker AI, rồi npm run dev như cũ → http://localhost:5173
 ```
@@ -37,11 +37,11 @@ cd backend && alembic upgrade head      # 2 bảng mới
 **Cho máy khác trong cùng Wi-Fi vào họp** (demo bảo vệ):
 ```
 backend\.venv\Scripts\python scripts\setup_lan.py     # dò IP máy, tạo khóa LiveKit + chứng chỉ HTTPS tự ký
-docker compose up -d                                   # nạp lại LiveKit với IP mới
+docker compose --profile lan up -d                     # nạp lại LiveKit với IP mới
 # khởi động lại Backend API (đọc khóa mới trong backend/.env)
 cd frontend && npm run dev:lan                         # https://<IP-máy>:5173
 ```
-Mọi người mở `https://<IP-máy>:5173` → lần đầu bấm **Nâng cao → Vẫn tiếp tục** (chứng chỉ tự ký). Đổi Wi-Fi / phát hotspot thì IP đổi → chạy lại `setup_lan.py` và `docker compose up -d`.
+Mọi người mở `https://<IP-máy>:5173` → lần đầu bấm **Nâng cao → Vẫn tiếp tục** (chứng chỉ tự ký). Đổi Wi-Fi / phát hotspot thì IP đổi → chạy lại `setup_lan.py` và `docker compose --profile lan up -d`.
 
 **Tường lửa Windows** (tự cho phép, hệ thống không tự sửa cài đặt bảo mật): lần đầu chạy `npm run dev:lan`, Windows hỏi cho Node.js nhận kết nối → chọn cho phép mạng riêng. Nếu máy khác vào được web nhưng không thấy hình / tiếng, mở thêm cổng **7881 (TCP)** và **7882 (UDP)** cho Docker.
 

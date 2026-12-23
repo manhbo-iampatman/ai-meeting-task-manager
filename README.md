@@ -33,7 +33,7 @@ livekit.yaml         Cấu hình LiveKit
 ## Cài đặt lần đầu
 
 ```bash
-# 1. CSDL + hàng đợi + máy chủ phòng họp
+# 1. CSDL + hàng đợi (LiveKit chỉ cần khi họp trong LAN / thử trên máy mình — xem mục Online Meeting)
 docker compose up -d
 
 # 2. Backend
@@ -66,6 +66,14 @@ Không có Worker AI thì vẫn dùng được bảng công việc, nhưng cuộ
 Mở http://localhost:5173 để dùng ứng dụng. Trang http://localhost:5173/status cho biết thành phần nào đang chạy.
 (Nhớ mở Docker Desktop trước. PostgreSQL của dự án chạy ở cổng **5433**.)
 Tài liệu API (Swagger): http://localhost:8000/docs
+
+**Máy ít RAM:** mặc định Docker được dùng tới 50% RAM. Giới hạn lại bằng cách tạo file `%USERPROFILE%\.wslconfig` với nội dung dưới đây, chạy `wsl --shutdown` rồi mở lại Docker Desktop (giới hạn này áp dụng cho mọi dự án dùng Docker trên máy; muốn bỏ thì xóa file):
+
+```ini
+[wsl2]
+memory=3GB
+processors=4
+```
 
 ## Nhận dạng giọng nói (chọn bộ trong `backend/.env`)
 
@@ -110,13 +118,13 @@ Mở một cuộc họp đã có bản ghi rồi bấm **"✨ Tóm tắt & tạo
 
 Trang nhóm → **"📹 Online Meeting"** → màn hình chờ → **"Vào phòng"** (lúc này phòng mới được tạo; nhóm đang có phòng thì nút thành **"Tham gia phòng"**). Trong phòng: cam, mic, chia sẻ màn hình. Chủ phòng bấm **"● Bắt đầu ghi"** → mỗi người được ghi âm riêng → kết thúc phòng là có cuộc họp với **bản ghi có tên người nói**.
 
-**Chỉ thử trên máy mình:** `docker compose up -d` (đã gồm LiveKit), `alembic upgrade head`, khởi động lại Backend API + Worker AI, rồi dùng `http://localhost:5173` như thường.
+**Chỉ thử trên máy mình:** `docker compose --profile lan up -d` (bật thêm LiveKit), `alembic upgrade head`, khởi động lại Backend API + Worker AI, rồi dùng `http://localhost:5173` như thường.
 
 **Cho máy khác trong cùng Wi-Fi vào họp** (trình duyệt chỉ cho bật cam / mic trên `https`):
 
 ```bash
 backend\.venv\Scripts\python scripts\setup_lan.py   # dò IP máy, tạo khóa LiveKit + chứng chỉ HTTPS tự ký (certs/)
-docker compose up -d                                 # nạp lại LiveKit với IP mới
+docker compose --profile lan up -d                   # nạp lại LiveKit với IP mới
 # khởi động lại Backend API, rồi:
 cd frontend
 npm run dev:lan                                      # https://<IP-máy>:5173
@@ -124,7 +132,7 @@ npm run dev:lan                                      # https://<IP-máy>:5173
 
 - Mọi người mở `https://<IP-máy>:5173`, lần đầu bấm **Nâng cao → Vẫn tiếp tục** (chứng chỉ tự ký).
 - Gửi **link phòng** (nút "Chép link mời" trong phòng): người chưa ở trong nhóm đăng nhập / đăng ký xong là tự vào nhóm rồi vào phòng.
-- Máy đổi mạng (đổi Wi-Fi, phát hotspot) → IP đổi → chạy lại `setup_lan.py` và `docker compose up -d`.
+- Máy đổi mạng (đổi Wi-Fi, phát hotspot) → IP đổi → chạy lại `setup_lan.py` và `docker compose --profile lan up -d`.
 - Windows hỏi quyền tường lửa cho Node.js thì chọn cho phép. Vào được web mà không thấy hình / tiếng → mở cổng **7881 (TCP)** và **7882 (UDP)**.
 
 | Biến (`backend/.env`) | Ý nghĩa |

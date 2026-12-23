@@ -146,7 +146,7 @@ def main() -> None:
     print(f"Chứng chỉ HTTPS      : {'vừa tạo mới' if created else 'giữ chứng chỉ cũ (cùng IP)'} → {CERT_DIR}")
     print()
     print("Bước tiếp theo:")
-    print("  1. docker compose up -d                      (bật / nạp lại LiveKit với IP mới)")
+    print("  1. docker compose --profile lan up -d        (bật / nạp lại LiveKit với IP mới)")
     print("  2. Khởi động lại Backend API")
     print("  3. cd frontend && npm run dev:lan            (web chạy https, máy khác trong LAN vào được)")
     print(f"  4. Mọi người mở  https://{ip}:5173  → lần đầu bấm 'Nâng cao' → 'Vẫn tiếp tục'")

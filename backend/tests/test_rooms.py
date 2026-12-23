@@ -215,7 +215,7 @@ def test_livekit_down_is_reported_clearly(client, fake_livekit):
     nam, _, ws = _setup(client)
     fake_livekit.down = True
     r = client.post(f"/api/workspaces/{ws['id']}/room", json={}, headers=auth(nam))
-    assert r.status_code == 503 and "docker compose up -d" in r.json()["detail"]
+    assert r.status_code == 503 and "docker compose --profile lan up -d" in r.json()["detail"]
     with SessionLocal() as db:
         assert db.query(MeetingRoom).count() == 0  # không để lại phòng "ma"
 

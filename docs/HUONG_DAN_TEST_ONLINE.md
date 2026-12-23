@@ -82,13 +82,15 @@ Tại thư mục gốc `D:\KLTN\DT2`, bấm đúp (hoặc gõ trong PowerShell):
 .\start_web.bat
 ```
 
-Script tự động bật PostgreSQL + Redis và mở 4 cửa sổ độc lập: **Backend API**, **Worker AI**, **Frontend Web** (tự build đóng gói gọn rồi chạy `vite preview --mode web` ở cổng `5173` để giảm >95% số request tải file lẻ qua Ngrok Free), và **Ngrok Tunnel** (tự nối lại nếu rớt mạng).
+Script tự mở Docker Desktop (nếu đang tắt, chờ khoảng 1–2 phút), bật PostgreSQL + Redis rồi mở 4 cửa sổ độc lập: **Backend API**, **Worker AI**, **Frontend Web** (tự build đóng gói gọn rồi chạy `vite preview --mode web` ở cổng `5173` để giảm >95% số request tải file lẻ qua Ngrok Free), và **Ngrok Tunnel** (tự nối lại nếu rớt mạng).
 
-Khi họp xong, chạy lệnh sau để tắt gọn cả 4 cửa sổ (giữ nguyên dữ liệu PostgreSQL/Redis):
+Khi họp xong, chạy lệnh sau để tắt gọn cả 4 cửa sổ và dừng luôn PostgreSQL / Redis cho nhẹ máy (dữ liệu vẫn còn nguyên):
 
 ```powershell
 .\stop_web.bat
 ```
+
+Dừng xong, script hỏi có tắt luôn Docker Desktop không: bấm **C** để trả lại khoảng 2,5 GB RAM cho máy, bấm **K** nếu sắp bật lại ngay (15 giây không bấm thì tự tắt).
 
 ### Cách 2 — Mở thủ công từng cửa sổ PowerShell
 
@@ -126,6 +128,6 @@ Mở 4 cửa sổ PowerShell:
 Chỉ cần chạy lại đúng 1 lệnh quen thuộc:
 ```powershell
 backend\.venv\Scripts\python scripts\setup_lan.py
-docker compose up -d
+docker compose --profile lan up -d
 ```
 rồi chạy `npm run dev:lan` như trong `docs/GIAI_THICH_GIAI_DOAN_6.md` — hệ thống tự chuyển `LIVEKIT_URL` về lại Docker trên máy bạn!
