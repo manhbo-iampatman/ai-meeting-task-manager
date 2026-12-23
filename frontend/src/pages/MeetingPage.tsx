@@ -459,6 +459,7 @@ export default function MeetingPage() {
                 meeting={m}
                 members={ws?.members.map((x) => x.user) ?? []}
                 boards={ws?.boards ?? []}
+                inviteCode={ws?.invite_code}
                 audioRef={audioRef}
                 onChange={setData}
               />

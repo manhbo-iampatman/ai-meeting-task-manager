@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { LayoutGrid, ListChecks, LogOut } from 'lucide-react'
-import { updateMe } from '../api/endpoints'
+import { getMe, updateMe } from '../api/endpoints'
 import { resumePendingTracks } from '../lib/roomTrackUploader'
 import { errorMessage } from '../lib/utils'
 import { useAuth } from '../stores/auth'
@@ -31,6 +31,13 @@ export default function Layout() {
       qc.invalidateQueries({ queryKey: ['workspaces'] })
       qc.invalidateQueries({ queryKey: ['workspace'] })
     },
+    onError: (err) => setProfileErr(errorMessage(err)),
+  })
+  // Công tắc "Nhận email thông báo" (F23–F25): đọc khi mở hồ sơ, bấm là lưu ngay
+  const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, enabled: profileOpen })
+  const toggleEmail = useMutation({
+    mutationFn: (email_notifications: boolean) => updateMe({ email_notifications }),
+    onSuccess: (updated) => qc.setQueryData(['me'], updated),
     onError: (err) => setProfileErr(errorMessage(err)),
   })
 
@@ -148,6 +155,22 @@ export default function Layout() {
               Tên này sẽ hiện trong phòng Online Meeting, bảng Kanban và giúp AI nhận đúng người khi viết biên bản.
             </p>
           </div>
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-brand-600"
+              checked={me?.email_notifications ?? true}
+              disabled={!me || toggleEmail.isPending}
+              onChange={(e) => toggleEmail.mutate(e.target.checked)}
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">Nhận email thông báo</span>
+              <span className="mt-0.5 block text-xs text-slate-500">
+                Gửi tới {user.email} khi bạn được giao việc từ cuộc họp, khi việc bạn giao đã hoàn thành, và (nếu là
+                trưởng nhóm) bản tổng kết lúc 18:00. Thông báo chuông trong app vẫn giữ nguyên.
+              </span>
+            </span>
+          </label>
           <ErrorText>{profileErr}</ErrorText>
           <div className="flex justify-end gap-2 pt-1">
             <Button type="button" variant="secondary" onClick={() => setProfileOpen(false)}>

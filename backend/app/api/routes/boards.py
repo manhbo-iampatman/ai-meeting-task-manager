@@ -1,7 +1,7 @@
 """F04: bảng và cột Kanban."""
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.api.deps import DB, CurrentUser, get_board_for_member, get_column_for_member, get_membership, require_owner
 from app.core.realtime import board_room, manager, publish_event, workspace_room
@@ -132,8 +132,15 @@ def update_column(column_id: int, data: ColumnUpdate, user: CurrentUser, db: DB,
     col = get_column_for_member(db, column_id, user)
     if data.name is not None:
         col.name = data.name.strip()
-    if data.is_done is not None:
+    if data.is_done is not None and data.is_done != col.is_done:
         col.is_done = data.is_done
+        # Cột đổi thành / thôi là cột hoàn thành → ghi / xóa lúc hoàn thành của các thẻ trong cột (F25 đếm "xong hôm nay")
+        db.execute(
+            update(Task)
+            .where(Task.column_id == col.id, Task.completed_at.is_(None) if data.is_done else Task.completed_at.is_not(None))
+            .values(completed_at=func.now() if data.is_done else None)
+            .execution_options(synchronize_session=False)
+        )
     db.commit()
     board_changed(background, col.board_id, user.id)
     return ColumnOut(id=col.id, name=col.name, position=col.position, is_done=col.is_done, tasks=[])

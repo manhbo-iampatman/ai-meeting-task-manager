@@ -7,6 +7,7 @@ import type {
   Column,
   Comment,
   DraftInput,
+  Me,
   Meeting,
   MeetingDetail,
   Member,
@@ -22,7 +23,6 @@ import type {
   Task,
   TaskDetail,
   TokenResponse,
-  User,
   WorkspaceDetail,
   WorkspaceSummary,
 } from './types'
@@ -37,8 +37,9 @@ export const login = (body: { email: string; password: string }) =>
   data(api.post<TokenResponse>('/auth/login', body))
 export const loginWithGoogle = (payload: { credential?: string; access_token?: string }) =>
   data(api.post<TokenResponse>('/auth/google', payload))
-export const updateMe = (body: { full_name?: string; avatar_url?: string | null }) =>
-  data(api.patch<User>('/auth/me', body))
+export const getMe = () => data(api.get<Me>('/auth/me'))
+export const updateMe = (body: { full_name?: string; avatar_url?: string | null; email_notifications?: boolean }) =>
+  data(api.patch<Me>('/auth/me', body))
 
 // ---- Nhóm ----
 export const listWorkspaces = () => data(api.get<WorkspaceSummary[]>('/workspaces'))

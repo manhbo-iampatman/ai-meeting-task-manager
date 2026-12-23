@@ -13,7 +13,7 @@ from app.core.rate_limit import login_limiter
 from app.core.realtime import board_room, manager, publish_evict_user, workspace_room
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models import Board, User, WorkspaceMember
-from app.schemas.auth import AuthConfigOut, GoogleLoginIn, LoginIn, RegisterIn, TokenOut, UpdateMeIn
+from app.schemas.auth import AuthConfigOut, GoogleLoginIn, LoginIn, MeOut, RegisterIn, TokenOut, UpdateMeIn
 from app.schemas.common import UserBrief
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -152,15 +152,17 @@ def google_login(data: GoogleLoginIn, db: DB, background: BackgroundTasks):
     )
 
 
-@router.get("/me", response_model=UserBrief)
+@router.get("/me", response_model=MeOut)
 def me(user: CurrentUser):
     return user
 
 
-@router.patch("/me", response_model=UserBrief)
+@router.patch("/me", response_model=MeOut)
 def update_me(data: UpdateMeIn, user: CurrentUser, db: DB):
     if data.full_name is not None:
         user.full_name = data.full_name
+    if data.email_notifications is not None:
+        user.email_notifications = data.email_notifications
     if "avatar_url" in data.model_fields_set:
         user.avatar_url = data.avatar_url
     db.commit()

@@ -98,6 +98,14 @@ Mở một cuộc họp đã có bản ghi rồi bấm **"✨ Tóm tắt & tạo
 - Người chưa có tài khoản được giao **theo tên** ("Duy", "Su"). Tên đó hiện ở mục **"Tên chưa có người nhận"** trên trang nhóm; người đó vào nhóm bằng link mời rồi bấm **"Đây là tôi"**. Trưởng nhóm được báo và có thể hoàn tác.
 - Lấy code mới xong: `alembic upgrade head` rồi khởi động lại API + Worker AI.
 
+## Email thông báo (F23–F25)
+
+- **F23** khi đẩy việc từ cuộc họp lên bảng · **F24** khi việc bạn giao được chuyển sang cột hoàn thành · **F25** tổng kết cuối ngày cho trưởng nhóm (mặc định 18:00, `DAILY_DIGEST_HOUR`).
+- Gửi qua Gmail SMTP: bật Xác minh 2 bước cho Gmail → tạo **Mật khẩu ứng dụng** (https://myaccount.google.com/apppasswords) → điền `SMTP_USER` (địa chỉ Gmail) và `SMTP_PASSWORD` (16 ký tự) trong `backend/.env` rồi khởi động lại backend. Để trống = không gửi, chỉ ghi log.
+- Link trong email lấy từ `APP_URL` (để trống = tự lấy địa chỉ công khai trong `CORS_ORIGINS`).
+- Mỗi người tự tắt email ở **hồ sơ cá nhân** (bấm vào tên mình) → bỏ chọn "Nhận email thông báo".
+- F22: sau khi đẩy lên bảng, mục **"Đã lên bảng"** có tin nhắn soạn sẵn để dán vào Zalo / Messenger.
+
 ## Phòng họp trực tuyến "Online Meeting" (Giai đoạn 6)
 
 Trang nhóm → **"📹 Online Meeting"** → màn hình chờ → **"Vào phòng"** (lúc này phòng mới được tạo; nhóm đang có phòng thì nút thành **"Tham gia phòng"**). Trong phòng: cam, mic, chia sẻ màn hình. Chủ phòng bấm **"● Bắt đầu ghi"** → mỗi người được ghi âm riêng → kết thúc phòng là có cuộc họp với **bản ghi có tên người nói**.

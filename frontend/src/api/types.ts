@@ -7,6 +7,12 @@ export type User = {
   avatar_url: string | null
 }
 
+/** Thông tin của chính mình (GET/PATCH /auth/me) — có thêm cài đặt riêng */
+export type Me = User & {
+  /** Công tắc "Nhận email thông báo" (F23–F25) */
+  email_notifications: boolean
+}
+
 export type TokenResponse = { access_token: string; token_type: string; user: User }
 
 export type AuthConfig = { google_client_id: string | null }
@@ -119,6 +125,7 @@ export type Notification = {
     | 'workspace_invite'
     | 'invite_accepted'
     | 'task_assigned'
+    | 'task_completed'
     | 'task_due_soon'
     | 'task_overdue'
     | 'name_claimed'
