@@ -151,6 +151,61 @@ Người dùng chọn (02/12): B6 xóa ghi âm + báo một lần; B9 tự tính
 | B7 trên giao diện | Lan (thành viên thường ở nhóm "test") không thấy "Xóa bảng"; Lan là trưởng nhóm thử thì thấy | ✅ đã chạy thử |
 | Toàn bộ backend | `pytest` (sau khi chạy /simplify làm gọn code) | ✅ 438/438 đạt |
 | Người dùng thử tay 02/12 | **B8**: tắt backend rồi gửi bình luận → chữ đỏ ngay dưới ô bình luận ✅ (lúc thử câu báo còn chung chung "Đã có lỗi xảy ra" vì Vite / Ngrok trả lỗi 5xx thay cho backend đã tắt → đã sửa `errorMessage`: lỗi 5xx không kèm lý do giờ báo "Máy chủ chưa phản hồi được (đang tắt hoặc gặp lỗi) — thử lại sau ít phút"; lỗi có lý do cụ thể vẫn giữ nguyên); bật lại backend thì gửi được ✅. **C3**: Lan bị xóa khỏi nhóm thử → mở lại link phòng: "…không vào được phòng họp. Hãy nhờ trưởng nhóm mời lại bằng email" ✅; mở lại link mời: "…không vào lại được bằng link mời…" ✅; trưởng nhóm mời lại bằng email → Lan nhận lời mời Chấp nhận / Từ chối ✅ | ✅ |
-| Còn chờ xác nhận | B6: thẻ báo "phần ghi âm còn lại không gửi được" ở máy Lan ngay lúc bị xóa khi đang ghi âm, và không còn hộp "Rời trang?"; bấm Chấp nhận lời mời rồi vào lại nhóm / phòng được | ⏳ |
+| B6 — chạy thử tự động 24/12 | **Mức xác minh: đã chạy thử trên giao diện thật bằng 3 Chrome ẩn dùng mic giả (file .wav), tài khoản test, nhóm thử riêng "Thử B6 (23/12)" — chưa phải người thật thử tay.** Lan đang ghi âm (đã gửi 10 khúc) thì trưởng nhóm bấm **Xóa** trên trang nhóm → khúc kế tiếp bị máy chủ từ chối đúng 1 lần (403) → thẻ *"Bạn không còn ở trong nhóm nên phần ghi âm phòng họp còn lại không gửi được nữa và đã được xóa khỏi trình duyệt."* hiện sau 0,9 giây, chỉ 1 thẻ; 25 giây sau không gửi lại lần nào; ghi âm tạm trong trình duyệt trống; tải lại trang thật không bật hộp "Rời trang?"; trưởng nhóm vẫn ở trong phòng, phòng vẫn ghi âm. Lan mở lại link phòng, bấm "Vào phòng" → bị từ chối (403) kèm câu "…không vào được phòng họp. Hãy nhờ trưởng nhóm mời lại bằng email"; link mời cũ cũng bị từ chối. Trưởng nhóm mời lại bằng email → Lan bấm **Chấp nhận** → vào lại nhóm → "Tham gia phòng" → vào lại phòng, ghi âm gửi tiếp. Kết thúc phòng → bản ghi ElevenLabs 13 câu có tên người nói (đều của trưởng nhóm: file giọng giả của Lan chỉ bắt đầu có tiếng ở giây 53, đúng lúc bị xóa) | ✅ đã chạy thử |
+| Phát hiện thêm khi thử 24/12 — **đã sửa 28/12** | **(1)** Đang họp bấm **F5** → hộp "Rời trang?" → chọn **ở lại** nhưng vẫn bị rời phòng và bị đưa về trang nhóm, không có lời giải thích. Nguyên nhân: thư viện LiveKit mặc định `disconnectOnPageLeave: true`, tự ngắt ngay khi có sự kiện rời trang; `components/room/ActiveCall.tsx` coi đó là người dùng tự rời. Đã tái hiện bằng phím F5 thật trên Chrome ẩn (phòng không ghi âm). **(2)** Người vừa bị xóa khỏi nhóm bị đưa về màn hình chờ, ở đó ghi *"Bạn bị mất kết nối với phòng họp… bấm Vào phòng để vào lại"* và *"Bấm Vào phòng là bạn được thêm vào nhóm"* — cả hai câu đều không đúng với người đã bị chặn. Câu từ chối đúng chỉ hiện sau khi bấm, và nằm dưới nút nên màn hình thấp phải cuộn mới thấy (`pages/RoomPage.tsx`) | ✅ xem phần F |
 | B10 — người dùng thử tay 02/12 | Nhóm "Thử" xóa bảng, cuộc họp dán văn bản → Tóm tắt ra 5 đầu việc → hiện dòng nhắc "Nhóm chưa có bảng công việc nào nên chưa đẩy được. Tạo bảng ở trang nhóm…", nút "Đẩy 5 việc lên bảng" bị khóa | ✅ |
+
+## F. Đã sửa (28/12/2026) — hai phát hiện khi thử B6
+
+Người dùng chọn (28/12): người đã bị xóa mở link phòng thì **chỉ hiện câu báo**, không hiện màn hình chờ, câu dừng ở "…không vào được phòng họp."; người đang họp bị đưa ra thì ghi *"Bạn đã bị đưa ra khỏi phòng họp vì không còn ở trong nhóm này."*
+
+| Mục | Hành vi mới | File chính |
+|---|---|---|
+| F5 giữa buổi họp (A6 trong HANDOFF) | Tắt `disconnectOnPageLeave` của LiveKit (nó rời phòng ngay ở `beforeunload`, trước cả khi người dùng trả lời hộp "Rời trang?"). Thay bằng `LeaveOnPageHide`: chỉ rời phòng ở `pagehide`, tức là khi trang **thật sự** bị đóng. Chọn ở lại → vẫn ở trong phòng; chọn rời → người khác thấy mình rời ngay | `frontend/src/components/room/ActiveCall.tsx` |
+| Màn hình của người bị xóa (A7 trong HANDOFF) | Máy chủ trả thêm cờ `blocked` trong thông tin phòng (cùng điều kiện với lúc bấm "Vào phòng": đã bị trưởng nhóm xóa, chưa được mời lại). Giao diện thấy cờ này thì hiện thẳng *"Bạn đã bị xóa khỏi nhóm này nên không vào được phòng họp."* + link về trang chủ; không còn màn hình chờ, không hỏi quyền micro. Thêm lý do kết thúc cuộc họp `removed` (LiveKit báo `PARTICIPANT_REMOVED`) thay cho "mất kết nối": trang phòng và thẻ ở góc đều ghi câu người dùng chọn, thẻ không còn nút "Vào lại phòng". Được mời lại bằng email thì màn hình chờ hiện lại | `backend/app/api/routes/rooms.py`, `schemas/room.py`, `services/block_service.py` (`is_refused`); `frontend/src/pages/RoomPage.tsx`, `components/call/CallEndedNotice.tsx`, `CallHost.tsx`, `stores/call.ts` |
+
+Không đổi CSDL (không có migration). Câu máy chủ trả về khi bị từ chối (403) **giữ nguyên** bản dài "…Hãy nhờ trưởng nhóm mời lại bằng email"; giờ chỉ còn gặp nó khi bị xóa đúng lúc đang đứng ở màn hình chờ.
+
+### Kết quả kiểm tra (28/12, đợt F)
+
+| Nội dung | Cách kiểm tra | Kết quả |
+|---|---|---|
+| Cờ `blocked` | 4 test mới trong `backend/tests/test_member_block.py`: bị xóa → `blocked`; phòng mở sau khi xóa cũng vậy; cờ khớp với việc bấm "Vào phòng" (kể cả sau khi được mời lại); tự rời nhóm / người lạ có link → không bị chặn | ✅ đạt |
+| Toàn bộ backend | `pytest` | ✅ 454/454 đạt |
+| Giao diện | `tsc -b` đạt; `oxlint` không có cảnh báo ở các file đã sửa | ✅ |
+| F5 giữa buổi họp | **Chạy thử trên giao diện thật** (2 Chrome ẩn, mic giả, phím F5 thật, không ghi âm): chọn ở lại → vẫn ở trong phòng, người kia vẫn thấy mình; chọn rời → người kia thấy mình rời sau 1,8 giây; tải lại xong ở màn hình chờ và vào lại được | ✅ đã chạy thử |
+| Người bị xóa | **Chạy thử trên giao diện thật**: bị xóa lúc đang họp → câu "bị đưa ra khỏi phòng họp…" hiện sau 0,3 giây, không còn màn hình chờ; mở lại link phòng → chỉ có câu báo + link về trang chủ, không gọi máy chủ xin vào; mời lại bằng email → màn hình chờ hiện lại, vào được. Bị xóa lúc cuộc họp đang thu nhỏ → thẻ ở góc ghi đúng câu, không có nút "Vào lại phòng"; mời lại → Chấp nhận → "Tham gia phòng" (không tải lại trang) → thấy màn hình chờ, không kẹt ở câu cũ | ✅ đã chạy thử (18/18 bước) |
+| Chưa kiểm tra | Người thật thử tay; điện thoại (Safari / Chrome di động) với thao tác đóng tab; trường hợp đang **ghi âm** rồi bấm F5 chọn ở lại | ⏳ |
+
+Thấy thêm trong lúc thử: người bị xóa lúc đang mở trang nhóm thì trang đó vẫn hiện nội dung cũ (còn tên họ trong danh sách thành viên, còn nút "Tham gia phòng") cho tới khi họ chuyển trang → **đã sửa cùng ngày, xem phần G**.
+
+## G. Đã sửa (28/12/2026, đợt hai) — A3, A4, A5 trong HANDOFF và trang của người bị xóa
+
+Người dùng chọn (28/12): câu báo khi LiveKit Cloud lỗi là câu ngắn, phần kỹ thuật chỉ ghi ở trang Trạng thái hệ thống; người bị xóa lúc đang mở trang thì trang đổi sang câu *"Bạn không còn ở trong nhóm này."* + link về trang chủ; sửa cả ba trang (nhóm, bảng công việc, cuộc họp).
+
+| Mục | Hành vi mới | File chính |
+|---|---|---|
+| A3 — email tổng kết 18:00 có thể mất cả ngày | `run_if_due` đặt khóa Redis trước khi gửi (để nhiều tiến trình không gửi trùng). Nếu việc đọc CSDL ném lỗi thì giờ **nhả khóa** rồi mới ném lỗi tiếp → phút sau `digest_watcher` thử lại. Nhả khóa mà Redis cũng lỗi thì vẫn giữ nguyên lỗi gốc | `backend/app/services/digest_service.py` |
+| A4 — tiêu đề có dấu xuống dòng làm hỏng lượt gửi | `send_email` gộp mọi khoảng trắng trong tiêu đề thành một dấu cách, và đưa cả phần tạo email vào khối `try`: một email hỏng chỉ bị bỏ qua (ghi log), các email sau trong cùng lượt vẫn được gửi | `backend/app/services/email_service.py` |
+| A5 — câu báo sai khi LiveKit Cloud lỗi | Thêm `lk.is_remote()` (LiveKit không chạy trên máy này). Không tạo được phòng: đang dùng LiveKit Cloud → *"Không kết nối được máy chủ phòng họp. Hãy thử lại sau ít phút."*; đang dùng Docker trên máy → câu cũ "mở Docker Desktop…". Trang Trạng thái hệ thống: gợi ý kiểm tra mạng và khóa LiveKit thay cho gợi ý chạy Docker | `backend/app/core/livekit.py`, `services/room_service.py`, `api/routes/health.py` |
+| Người bị xóa vẫn thấy nội dung cũ | Khi xóa thành viên, máy chủ vốn đã đóng kết nối realtime của người đó (mã 1008) nhưng giao diện không làm gì. Giờ `useRealtime` ghi kênh bị cắt vào `stores/access.ts` và gọi `onRevoked`; hai hook `useWorkspaceSocket`, `useBoardSocket` bỏ dữ liệu đang giữ và hỏi lại máy chủ. Máy chủ trả 404 **và** kênh vừa bị cắt → trang hiện câu báo (`PageNotice`). Cần cả hai điều kiện để không báo nhầm khi kết nối chỉ bị chậm, hoặc khi bảng / cuộc họp bị xóa. Ba trang này cũng không còn thử lại 3 lần khi gặp 404 (trước đây chờ khoảng 7 giây mới báo "Không tìm thấy…"). Chấp nhận lời mời trong chuông thông báo giờ tải lại trang nhóm đang mở | `frontend/src/hooks/useRealtime.ts`, `useWorkspaceSocket.ts`, `useBoardSocket.ts`, `stores/access.ts` (mới), `components/ui.tsx`, `pages/WorkspacePage.tsx`, `BoardPage.tsx`, `MeetingPage.tsx`, `components/NotificationBell.tsx`, `lib/utils.ts` |
+
+Không đổi CSDL, không đổi API.
+
+### Kết quả kiểm tra (28/12, đợt G)
+
+| Nội dung | Cách kiểm tra | Kết quả |
+|---|---|---|
+| A3 | 2 test mới: lần đầu lỗi → khóa được nhả, phút sau gửi được, gửi xong không gửi lại; Redis lỗi lúc nhả khóa → vẫn báo lỗi gốc | ✅ đạt |
+| A4 | 2 test mới với máy chủ email giả: tiêu đề có dấu xuống dòng vẫn gửi được (tiêu đề đã gộp thành một dòng); một email hỏng không chặn email sau | ✅ đạt |
+| A5 | Test `test_livekit_down_is_reported_clearly` và `test_livekit_check` kiểm cả hai trường hợp (Docker trên máy / LiveKit Cloud), đặt rõ `LIVEKIT_URL` để không phụ thuộc `backend/.env` của từng máy. Gọi thử hàm kiểm tra với một địa chỉ LiveKit Cloud không tồn tại → ra đúng gợi ý mới | ✅ đạt |
+| Toàn bộ backend | `pytest` | ✅ 458/458 đạt (454 + 4 test mới) |
+| Giao diện | `tsc -b` đạt; `oxlint` không có cảnh báo ở các file đã sửa | ✅ |
+| Người bị xóa — 3 trang | **Chạy thử trên giao diện thật** (1 Chrome ẩn, trưởng nhóm thao tác qua API, nhóm thử "Thử B6 (23/12)"): trang nhóm, trang bảng, trang cuộc họp đều tự đổi sang câu báo (0,1–2,2 giây), không còn nội dung cũ, địa chỉ trang giữ nguyên. Được mời lại → bấm Chấp nhận trong chuông → trang nhóm hiện lại mà không tải lại trang, nối lại realtime; xóa lần hai câu báo hiện lại. Về trang chủ: nhóm không còn trong danh sách. Thành viên bình thường xem 12 giây không bị báo nhầm. Không có lỗi JavaScript | ✅ đã chạy thử (18/18 bước) |
+| Chưa kiểm tra | A3, A4 với Gmail thật (chưa cấu hình SMTP); A5 trên giao diện khi LiveKit Cloud hỏng thật; người thật thử tay; điện thoại | ⏳ |
+
+Còn tồn tại, **chưa sửa** (thấy khi đọc code, chưa chạy thử):
+- Người bị xóa lúc đang đứng ở **trang chủ** vẫn thấy thẻ nhóm cho tới khi trang tự tải lại (quay lại tab); bấm vào thì gặp "Không tìm thấy nhóm".
+- Trưởng nhóm **xóa cả nhóm** khi thành viên đang xem: máy chủ không báo gì cho các trang đang mở (`delete_workspace` không phát sự kiện), nên họ vẫn thấy nội dung cũ.
+- Nếu việc tạo email tổng kết của **một** nhóm luôn lỗi (dữ liệu hỏng) thì cả lượt bị thử lại mỗi phút và không nhóm nào nhận được; chưa tách lỗi theo từng nhóm.
 

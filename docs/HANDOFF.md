@@ -1,6 +1,6 @@
 # HANDOFF — Bàn giao ngữ cảnh dự án MeetFlow
 
-Lập ngày **23/12/2026**, sau khi đọc lại toàn bộ tài liệu, code, lịch sử git và chạy lại test.
+Lập ngày **23/12/2026**, sau khi đọc lại toàn bộ tài liệu, code, lịch sử git và chạy lại test. Cập nhật 24/12: kết quả chạy thử B1, B2 và hai việc mới A6, A7 (mục 5). Cập nhật 28/12: đã sửa hết A3–A8, bộ test backend giờ là 458.
 
 > **Dành cho model / trợ lý mới:** đọc file này trước, rồi `CLAUDE.md` (quy trình bắt buộc), rồi `docs/PROJECT_STATUS.md` (sổ tiến độ). Ba file này đủ để làm tiếp mà không cần lịch sử chat.
 > File này an toàn để đưa lên GitHub: không có mật khẩu, khóa API hay thông tin cá nhân. Giữ như vậy khi cập nhật.
@@ -47,7 +47,7 @@ Lập ngày **23/12/2026**, sau khi đọc lại toàn bộ tài liệu, code, l
 1. **F22–F25** (`21e2122`): code làm từ 02/12, gồm 5 file mới trong bảng dưới.
 2. **Chế độ nhẹ + tài liệu** (commit ngay sau `21e2122`; mục 6): `docker-compose.yml`, `start_web.bat`, `stop_web.bat`, `scripts/setup_lan.py`, câu báo trong `routes/health.py` và `room_service.py`, `tests/test_rooms.py`, phần còn lại của `README.md`, 2 file hướng dẫn trong `docs/`, `PROJECT_STATUS.md` và file handoff này.
 
-Không còn thay đổi nào chưa commit. Khi tới mốc thì gộp `dev` vào `main` bằng Pull Request (người dùng tự bấm gộp).
+**Đã commit + push lên `dev` ngày 28/12 (`main` chưa gộp):** hai đợt sửa ngày 28/12 — A6, A7 (phần F của `RA_SOAT_LOGIC_01_12.md`) và A3, A4, A5, A8 (phần G) — gồm commit `7fcae0a` (28 file code + test, 1 file mới: `frontend/src/stores/access.ts`) và commit tài liệu ngay sau đó (`HANDOFF.md`, `PROJECT_STATUS.md`, `RA_SOAT_LOGIC_01_12.md`). Chỉ commit khi người dùng bảo. Khi tới mốc thì gộp `dev` vào `main` bằng Pull Request (người dùng tự bấm gộp).
 
 | File mới | Việc |
 |---|---|
@@ -82,20 +82,27 @@ Ký hiệu người làm: 🤖 trợ lý làm được · 👤 người dùng ph
 |---|---|---|---|
 | A1 | ~~Commit + push F22–F25 và chế độ nhẹ~~ | ✅ | Xong 23/12, 2 commit trên `dev` (mục 3). Chưa gộp vào `main` |
 | A2 | ~~Chế độ nhẹ cho laptop~~ | ✅ | Xong 23/12, xem mục 6. Còn lag thì cân nhắc bỏ hẳn Docker (cần hỏi) |
-| A3 | Sửa lỗi: email tổng kết có thể mất cả ngày | 🤖 | Đã tái hiện 23/12. `digest_service.run_if_due` đặt khóa Redis **trước** khi gửi. CSDL lỗi đúng lúc đó thì khóa vẫn còn, phút sau không gửi lại, trái với ghi chú trong `main.py`. Hướng sửa: gặp lỗi thì xóa khóa |
-| A4 | Sửa lỗi: tiêu đề có dấu xuống dòng làm hỏng lượt gửi email | 🤖 | Đã tái hiện 23/12. `send_email` gán `Subject` ngoài khối `try`, nên lỗi bay ra và các email sau trong cùng lượt không được gửi. Chỉ xảy ra khi đã cấu hình SMTP; hiếm gặp. Hướng sửa: gộp khoảng trắng trong tiêu đề, đưa phần tạo email vào `try` |
-| A5 | Câu báo sai khi LiveKit Cloud lỗi | 🤖 | Ở chế độ Internet mà không tạo được phòng, app vẫn bảo "mở Docker Desktop…" dù đang dùng LiveKit Cloud (`room_service.py`, `health.py`). Nhỏ, có từ trước |
+| A3 | ~~Sửa lỗi: email tổng kết có thể mất cả ngày~~ | ✅ | Sửa 28/12: đọc CSDL lỗi thì nhả khóa Redis, phút sau thử lại (`digest_service.run_if_due`). 2 test mới. Chưa thử với Gmail thật. Chi tiết: `RA_SOAT_LOGIC_01_12.md` phần G |
+| A4 | ~~Sửa lỗi: tiêu đề có dấu xuống dòng làm hỏng lượt gửi email~~ | ✅ | Sửa 28/12: gộp khoảng trắng trong tiêu đề, đưa phần tạo email vào `try` (`email_service.send_email`). 2 test mới với máy chủ email giả. Chưa thử với Gmail thật |
+| A5 | ~~Câu báo sai khi LiveKit Cloud lỗi~~ | ✅ | Sửa 28/12: dùng LiveKit Cloud thì báo "Không kết nối được máy chủ phòng họp. Hãy thử lại sau ít phút." (câu do người dùng chọn); trang Trạng thái hệ thống gợi ý kiểm tra mạng và khóa LiveKit. Có test cho cả hai trường hợp |
+| A6 | ~~Bấm F5 giữa buổi họp, chọn "ở lại" mà vẫn bị rời phòng~~ | ✅ | Sửa 28/12: tắt `disconnectOnPageLeave` của LiveKit, chỉ rời phòng khi trang thật sự đóng (`pagehide`) — `components/room/ActiveCall.tsx`. Đã chạy thử bằng phím F5 thật. Chi tiết: `RA_SOAT_LOGIC_01_12.md` phần F |
+| A7 | ~~Màn hình chờ nói sai với người vừa bị xóa khỏi nhóm~~ | ✅ | Sửa 28/12: máy chủ trả cờ `blocked`, giao diện hiện thẳng câu báo thay cho màn hình chờ; thêm lý do `removed` thay cho "mất kết nối". Câu chữ do người dùng chọn. Đã chạy thử trên giao diện thật, 454 test đạt. Chi tiết: `RA_SOAT_LOGIC_01_12.md` phần F |
+| A8 | ~~Người bị xóa khỏi nhóm vẫn thấy nội dung cũ ở trang đang mở~~ | ✅ | Thấy và sửa 28/12: trang nhóm, trang bảng, trang cuộc họp tự đổi sang "Bạn không còn ở trong nhóm này." + link về trang chủ (`hooks/useRealtime.ts`, `stores/access.ts`). Đã chạy thử trên giao diện thật 18/18 bước. Còn 3 điểm nhỏ chưa sửa, ghi ở cuối phần G của `RA_SOAT_LOGIC_01_12.md` |
 
 ### B. Thử tay — cần thiết bị / người thật
 
 | # | Việc | Ai |
 |---|---|---|
-| B1 | Xóa một người khỏi nhóm **đúng lúc đang ghi âm** → máy người đó hiện thẻ "phần ghi âm còn lại không gửi được", không còn hộp "Rời trang?" | 👤 |
-| B2 | Người bị xóa bấm **Chấp nhận** lời mời mới → vào lại nhóm và phòng được | 👤 |
+| B1 | Xóa một người khỏi nhóm **đúng lúc đang ghi âm** → máy người đó hiện thẻ "phần ghi âm còn lại không gửi được", không còn hộp "Rời trang?" | 🤖 ✅ đã chạy thử bằng mic giả 24/12 · 👤 người thật thử tay thì chưa |
+| B2 | Người bị xóa bấm **Chấp nhận** lời mời mới → vào lại nhóm và phòng được | 🤖 ✅ đã chạy thử bằng mic giả 24/12 · 👤 người thật thử tay thì chưa |
 | B3 | Họp bằng **mic thật**; một người nghe **loa ngoài** (tiếng vọng); **tắt mạng giữa buổi** rồi bật lại | 👤 |
 | B4 | Gửi **email thật**: tự điền `SMTP_USER`, `SMTP_PASSWORD` (mật khẩu ứng dụng Gmail) vào `backend/.env`, xem hướng dẫn trong README | 👤 |
 
-B1, B2 là mục ⏳ trong `RA_SOAT_LOGIC_01_12.md`. B3 có thể làm chung với buổi họp thu dữ liệu ở phần C.
+B1, B2 đã chạy thử tự động ngày 24/12 (3 Chrome ẩn dùng mic giả, tài khoản test) và đạt; chi tiết ở `RA_SOAT_LOGIC_01_12.md` phần E. Đó chưa phải người thật thử tay — nếu muốn chắc hơn thì làm chung với B3. B3 có thể làm chung với buổi họp thu dữ liệu ở phần C.
+
+Dữ liệu thử còn lại trong CSDL dev sau đợt này: nhóm "Thử B6 (23/12)" với 3 cuộc họp (#29, #62, #63). Hỏi người dùng trước khi xóa (xem E2).
+
+Ghi chú 28/12: khi thử lại A6, A7, kịch bản tự động bấm nhầm lời mời cũ (02/12) nên tài khoản test Lan vào lại nhóm "Thử". Người dùng quyết định **để nguyên**. Bài học: kịch bản tự động phải bấm đúng thẻ của nhóm thử, không bấm nút đầu tiên trên trang.
 
 ### C. Thực nghiệm (Chương 4) — tốn thời gian nhất, chưa có số liệu nào
 
@@ -124,7 +131,7 @@ Không phụ thuộc phần C nên làm được ngay, và không cần bật Do
 
 | # | Việc | Ai | Ghi chú |
 |---|---|---|---|
-| E1 | `TEST_REPORT` (báo cáo kiểm thử) | 🤖 | Lấy từ 450 test + các lần thử tay |
+| E1 | `TEST_REPORT` (báo cáo kiểm thử) | 🤖 | Lấy từ 458 test + các lần thử tay |
 | E2 | Dọn dữ liệu thử, tạo dữ liệu demo | 🤖 ❓ | Đã có `backend/scripts/seed_demo.py`. Hỏi trước khi xóa |
 | E3 | Quay video demo dự phòng | 👤 | |
 | E4 | Thử sao lưu / khôi phục CSDL | 🤖 | `CLAUDE.md` bước 8 yêu cầu; chưa có script |
@@ -144,7 +151,7 @@ Viết báo cáo 4 chương (khung ở KE_HOACH mục 12), làm slide, luyện c
 
 ### Thứ tự đề xuất
 
-1. A3, A4, A5 (dứt điểm phần code; A1 đã xong).
+1. Phần code (A1–A8) đã xong hết và đã commit + push lên `dev` ngày 28/12.
 2. Hỏi giảng viên về C1; song song vẽ D1–D4.
 3. E6 (mẫu xin phép) → C2 + B3 cùng một buổi họp → C3 → C5.
 4. E1, E2, E7, viết báo cáo song song.
