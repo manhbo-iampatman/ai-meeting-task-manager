@@ -45,23 +45,28 @@ def wants_email(user: User | None) -> bool:
 def send_email(email: Email) -> bool:
     """Gửi 1 email. Trả về True nếu đã gửi. Mọi lỗi đều được nuốt + ghi log (email không được làm hỏng việc chính)."""
     s = get_settings()
+    # Tiêu đề chứa tên việc / tên nhóm do người dùng (hoặc AI) nhập. Có dấu xuống dòng thì thư viện email
+    # từ chối (chống chèn header) → gộp mọi khoảng trắng thành một dấu cách.
+    subject = " ".join(email.subject.split())
     if not smtp_configured():
-        log.info("Chưa cấu hình SMTP → bỏ qua email cho tài khoản #%s: %s", email.user_id, email.subject)
+        log.info("Chưa cấu hình SMTP → bỏ qua email cho tài khoản #%s: %s", email.user_id, subject)
         return False
-    msg = EmailMessage()
-    msg["From"] = formataddr((s.EMAIL_FROM_NAME, s.SMTP_USER))
-    msg["To"] = email.to
-    msg["Subject"] = email.subject
-    msg.set_content(email.text)
-    msg.add_alternative(email.html, subtype="html")
     try:
+        # Tạo email cũng nằm trong `try`: trước 28/12 nằm ngoài nên một email hỏng (tiêu đề / địa chỉ lạ)
+        # ném lỗi ra ngoài và các email sau trong cùng lượt `send_all` không được gửi.
+        msg = EmailMessage()
+        msg["From"] = formataddr((s.EMAIL_FROM_NAME, s.SMTP_USER))
+        msg["To"] = email.to
+        msg["Subject"] = subject
+        msg.set_content(email.text)
+        msg.add_alternative(email.html, subtype="html")
         with smtplib.SMTP(s.SMTP_HOST, s.SMTP_PORT, timeout=20) as smtp:
             smtp.starttls()
             smtp.login(s.SMTP_USER, s.SMTP_PASSWORD)
             smtp.send_message(msg)
-        log.info("Đã gửi email cho tài khoản #%s: %s", email.user_id, email.subject)
+        log.info("Đã gửi email cho tài khoản #%s: %s", email.user_id, subject)
         return True
-    except Exception as e:  # noqa: BLE001 — sai mật khẩu ứng dụng, mất mạng, Gmail từ chối…
+    except Exception as e:  # noqa: BLE001 — sai mật khẩu ứng dụng, mất mạng, Gmail từ chối, email hỏng…
         log.warning("Gửi email cho tài khoản #%s thất bại: %s", email.user_id, type(e).__name__)
         return False
 

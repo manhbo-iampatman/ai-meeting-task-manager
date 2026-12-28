@@ -154,3 +154,59 @@ def test_new_user_still_joins_by_link(client):
     minh = register(client, "minh@example.com", "Lê Văn Minh")
     r = client.post("/api/workspaces/join", json={"invite_code": ws["invite_code"]}, headers=auth(minh))
     assert r.status_code == 200
+
+
+# --- Cờ `blocked` trong thông tin phòng (thử 24/12, mục A7) ---
+# Trước đây người bị xóa mở link phòng vẫn thấy màn hình chờ ghi "Bấm Vào phòng là bạn được thêm vào nhóm",
+# bấm rồi mới bị từ chối. Giờ máy chủ báo trước để giao diện hiện thẳng câu từ chối.
+
+
+def _room_info(client, user, code: str) -> dict:
+    r = client.get(f"/api/rooms/{code}", headers=auth(user))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_room_info_tells_kicked_user_they_are_blocked(client):
+    nam, lan, ws = _setup(client)
+    code = _open(client, nam, ws)["code"]
+    assert _room_info(client, lan, code)["blocked"] is False  # đang là thành viên
+
+    _kick(client, nam, ws, lan)
+    info = _room_info(client, lan, code)
+    assert info["is_member"] is False and info["blocked"] is True
+    assert _room_info(client, nam, code)["blocked"] is False  # người khác trong nhóm không bị ảnh hưởng
+
+
+def test_room_info_blocked_also_for_a_room_opened_later(client):
+    nam, lan, ws = _setup(client)
+    _kick(client, nam, ws, lan)
+    code = _open(client, nam, ws)["code"]  # phòng mở SAU khi xóa
+    assert _room_info(client, lan, code)["blocked"] is True
+
+
+def test_room_info_blocked_agrees_with_join(client):
+    """Cờ `blocked` phải khớp với việc bấm "Vào phòng" có bị từ chối không — kể cả khi đã được mời lại."""
+    nam, lan, ws = _setup(client)
+    code = _open(client, nam, ws)["code"]
+    _kick(client, nam, ws, lan)
+    assert _room_info(client, lan, code)["blocked"] is True
+    assert client.post(f"/api/rooms/{code}/join", headers=auth(lan)).status_code == 403
+
+    _reinvite(client, nam, ws, "lan@example.com")  # có lời mời đang chờ → vào được, không còn báo chặn
+    assert _room_info(client, lan, code)["blocked"] is False
+    assert client.post(f"/api/rooms/{code}/join", headers=auth(lan)).status_code == 200
+    assert _room_info(client, lan, code)["blocked"] is False
+
+
+def test_room_info_not_blocked_for_outsider_or_member_who_left_by_themself(client):
+    nam, lan, ws = _setup(client)
+    code = _open(client, nam, ws)["code"]
+    lan_id = lan["_user"]["id"]
+    assert client.delete(f"/api/workspaces/{ws['id']}/members/{lan_id}", headers=auth(lan)).status_code == 204
+    info = _room_info(client, lan, code)
+    assert info["is_member"] is False and info["blocked"] is False  # tự rời nhóm → link phòng vẫn dùng được
+
+    minh = register(client, "minh@example.com", "Lê Văn Minh")
+    info = _room_info(client, minh, code)
+    assert info["is_member"] is False and info["blocked"] is False  # người lạ có link → vào được như trước

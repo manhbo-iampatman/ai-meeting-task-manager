@@ -211,13 +211,23 @@ def test_room_is_limited_to_six_people(client, fake_livekit):
     assert client.post(f"/api/rooms/{room['code']}/join", headers=auth(nam)).status_code == 200
 
 
-def test_livekit_down_is_reported_clearly(client, fake_livekit):
+def test_livekit_down_is_reported_clearly(client, fake_livekit, monkeypatch):
     nam, _, ws = _setup(client)
     fake_livekit.down = True
+    # LiveKit chạy bằng Docker trên máy (đặt rõ địa chỉ để test không phụ thuộc backend/.env của từng máy)
+    monkeypatch.setattr(get_settings(), "LIVEKIT_URL", "http://localhost:7880")
     r = client.post(f"/api/workspaces/{ws['id']}/room", json={}, headers=auth(nam))
     assert r.status_code == 503 and "docker compose --profile lan up -d" in r.json()["detail"]
     with SessionLocal() as db:
         assert db.query(MeetingRoom).count() == 0  # không để lại phòng "ma"
+
+    # A5 (28/12): đang dùng LiveKit Cloud thì không bảo người dùng "mở Docker Desktop"
+    monkeypatch.setattr(get_settings(), "LIVEKIT_URL", "wss://meetflow-demo.livekit.cloud")
+    r = client.post(f"/api/workspaces/{ws['id']}/room", json={}, headers=auth(nam))
+    assert r.status_code == 503
+    assert r.json()["detail"] == "Không kết nối được máy chủ phòng họp. Hãy thử lại sau ít phút."
+    with SessionLocal() as db:
+        assert db.query(MeetingRoom).count() == 0
 
 
 # ---------- Ghi âm ----------

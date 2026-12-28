@@ -171,6 +171,9 @@ class FakeRedis:
         self.keys.add(key)
         return True
 
+    def delete(self, key):
+        self.keys.discard(key)
+
 
 def test_digest_runs_once_per_day_after_the_hour(monkeypatch):
     runs: list[date] = []
@@ -183,6 +186,39 @@ def test_digest_runs_once_per_day_after_the_hour(monkeypatch):
     assert runs == [date(2026, 12, 2), date(2026, 12, 3)]
 
 
+def test_digest_is_retried_next_minute_when_the_database_fails(monkeypatch):
+    """A3 (28/12): CSDL lỗi đúng lúc gửi → nhả khóa, phút sau gửi lại (trước đó nhóm mất tổng kết cả ngày)."""
+    calls: list[date] = []
+
+    def flaky(day):
+        calls.append(day)
+        if len(calls) == 1:
+            raise RuntimeError("CSDL tạm lỗi")
+        return 0
+
+    monkeypatch.setattr(digest_service, "send_daily_digests", flaky)
+    r = FakeRedis()
+    with pytest.raises(RuntimeError):  # lỗi vẫn bay ra để `digest_watcher` ghi log
+        digest_service.run_if_due(r, datetime(2026, 12, 2, 18, 0))
+    assert r.keys == set()  # khóa đã được nhả
+    assert digest_service.run_if_due(r, datetime(2026, 12, 2, 18, 1)) is True  # phút sau gửi lại được
+    assert digest_service.run_if_due(r, datetime(2026, 12, 2, 18, 2)) is False  # gửi xong rồi thì không gửi nữa
+    assert len(calls) == 2
+
+
+def test_digest_keeps_original_error_when_redis_cannot_release_the_lock(monkeypatch):
+    class BrokenRedis(FakeRedis):
+        def delete(self, key):
+            raise ConnectionError("Redis cũng lỗi")
+
+    def boom(day):
+        raise RuntimeError("CSDL tạm lỗi")
+
+    monkeypatch.setattr(digest_service, "send_daily_digests", boom)
+    with pytest.raises(RuntimeError, match="CSDL tạm lỗi"):
+        digest_service.run_if_due(BrokenRedis(), datetime(2026, 12, 2, 18, 0))
+
+
 # ---------- Hạ tầng email ----------
 
 
@@ -190,6 +226,53 @@ def test_email_is_skipped_without_smtp_config(monkeypatch):
     monkeypatch.setattr(email_service, "smtp_configured", lambda: False)
     e = email_service.Email(1, "a@example.com", "Thử", "chữ", "<p>chữ</p>")
     assert email_service.send_email(e) is False  # không lỗi, chỉ ghi log
+
+
+@pytest.fixture
+def fake_smtp(monkeypatch):
+    """Máy chủ email giả: ghi lại email "đã gửi", không kết nối ra ngoài."""
+    delivered: list = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def starttls(self):
+            pass
+
+        def login(self, user, password):
+            pass
+
+        def send_message(self, msg):
+            delivered.append(msg)
+
+    monkeypatch.setattr(email_service.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(
+        email_service, "get_settings", lambda: Settings(SMTP_USER="bot@example.com", SMTP_PASSWORD="mat-khau-gia")
+    )
+    return delivered
+
+
+def test_email_subject_with_line_break_is_still_sent(fake_smtp):
+    """A4 (28/12): tên việc / tên nhóm có dấu xuống dòng không được làm hỏng email."""
+    e = email_service.Email(1, "a@example.com", "[MeetFlow] Việc mới:\nNộp\r\n  chương 1", "chữ", "<p>chữ</p>")
+    assert email_service.send_email(e) is True
+    assert fake_smtp[0]["Subject"] == "[MeetFlow] Việc mới: Nộp chương 1"
+
+
+def test_one_broken_email_does_not_stop_the_rest_of_the_batch(fake_smtp):
+    """A4 (28/12): một email hỏng (ở đây: địa chỉ nhận có dấu xuống dòng) chỉ bị bỏ qua, email sau vẫn được gửi."""
+    broken = email_service.Email(1, "a@example.com\nBcc: x@example.com", "Thử 1", "chữ", "<p>chữ</p>")
+    good = email_service.Email(2, "b@example.com", "Thử 2", "chữ", "<p>chữ</p>")
+    assert email_service.send_email(broken) is False  # không ném lỗi ra ngoài
+    email_service.send_all([broken, good])
+    assert [m["To"] for m in fake_smtp] == ["b@example.com"]
 
 
 def test_email_html_escapes_task_titles():

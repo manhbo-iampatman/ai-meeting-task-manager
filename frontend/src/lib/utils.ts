@@ -21,6 +21,14 @@ export function errorMessage(err: unknown, fallback = 'Đã có lỗi xảy ra')
   return fallback
 }
 
+/** Máy chủ trả 404: thứ đang xem không còn, hoặc mình không (còn) được xem — máy chủ cố ý không phân biệt. */
+export function isNotFound(err: unknown): boolean {
+  return isAxiosError(err) && err.response?.status === 404
+}
+
+/** Dùng cho `retry` của useQuery: lỗi 404 thì báo ngay, không thử lại 3 lần (mất ~7 giây) như mặc định. */
+export const retryUnlessNotFound = (failureCount: number, err: unknown) => !isNotFound(err) && failureCount < 3
+
 export const PRIORITY: Record<Priority, { label: string; className: string }> = {
   high: { label: 'Cao', className: 'bg-rose-100 text-rose-700' },
   medium: { label: 'Trung bình', className: 'bg-amber-100 text-amber-700' },

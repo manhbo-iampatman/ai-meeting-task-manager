@@ -324,6 +324,8 @@ export type Room = {
   meeting_id: number | null
   created_at: string
   is_member: boolean
+  /** Đã bị trưởng nhóm xóa khỏi nhóm và chưa được mời lại → bấm "Vào phòng" sẽ bị từ chối */
+  blocked: boolean
   is_host: boolean
   /** Được bắt đầu / dừng ghi và kết thúc phòng: chủ phòng + trưởng nhóm */
   can_control: boolean

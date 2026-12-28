@@ -83,5 +83,13 @@ export function useWorkspaceSocket(workspaceId: number | undefined) {
       qc.invalidateQueries({ queryKey: ['pending-names', workspaceId] })
       qc.invalidateQueries({ queryKey: ['meeting'] })
     },
+    () => {
+      // Máy chủ cắt kết nối: mình vừa bị xóa khỏi nhóm / tự rời nhóm ở tab khác (28/12). Bỏ dữ liệu nhóm đang
+      // giữ và hỏi lại máy chủ → trang nhóm, trang cuộc họp đang mở nhận 404 và đổi sang câu báo.
+      // Cuộc họp chỉ đánh dấu cũ (không bỏ): trang cuộc họp cần dữ liệu cũ để biết nó thuộc nhóm nào.
+      qc.resetQueries({ queryKey: ['workspace', workspaceId] })
+      qc.invalidateQueries({ queryKey: ['meeting'] })
+      qc.invalidateQueries({ queryKey: ['workspaces'] })
+    },
   )
 }

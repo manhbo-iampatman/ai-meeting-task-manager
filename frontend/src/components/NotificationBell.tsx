@@ -92,6 +92,9 @@ export default function NotificationBell() {
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['notifications'] })
       qc.invalidateQueries({ queryKey: ['workspaces'] })
+      // Đang đứng sẵn ở trang nhóm đó (vd. vừa bị xóa rồi được mời lại): `navigate` bên dưới không đổi trang,
+      // nên phải tự hỏi lại máy chủ để trang hiện lại nội dung nhóm
+      qc.invalidateQueries({ queryKey: ['workspace', res.workspace_id] })
       setOpen(false)
       navigate(`/workspaces/${res.workspace_id}`)
     },

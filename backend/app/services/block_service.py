@@ -38,9 +38,14 @@ def is_blocked(ws: Workspace, user_id: int) -> bool:
     return user_id in (ws.blocked_user_ids or [])
 
 
+def is_refused(db: Session, ws: Workspace, user_id: int, *, extra_blocked: bool = False) -> bool:
+    """Đang bị chặn (ở nhóm, hoặc `extra_blocked` — danh sách cũ của phòng họp) và chưa được mời lại."""
+    return (is_blocked(ws, user_id) or extra_blocked) and not has_pending_invite(db, ws.id, user_id)
+
+
 def require_not_blocked(db: Session, ws: Workspace, user_id: int, message: str, *, extra_blocked: bool = False) -> None:
-    """Bị chặn (ở nhóm, hoặc `extra_blocked` — danh sách cũ của phòng họp) mà chưa được mời lại → 403."""
-    if (is_blocked(ws, user_id) or extra_blocked) and not has_pending_invite(db, ws.id, user_id):
+    """Bị chặn mà chưa được mời lại → 403."""
+    if is_refused(db, ws, user_id, extra_blocked=extra_blocked):
         raise HTTPException(status.HTTP_403_FORBIDDEN, message)
 
 

@@ -6,13 +6,13 @@ import '@livekit/components-styles'
 import { ArrowLeft, ArrowRight, AudioLines, Video } from 'lucide-react'
 import { getOpenRoom, getRoom, getWorkspace, joinRoom, openRoom } from '../api/endpoints'
 import { DeviceBlockedHelp } from '../components/DeviceBlockedHelp'
-import { Button, ErrorText, Spinner } from '../components/ui'
+import { Button, ErrorText, PageNotice, Spinner } from '../components/ui'
 import { unlockRecordingAudioContext } from '../lib/audioUnlock'
 import { SYSTEM_BLOCKED_MESSAGE, deviceErrorMessage, isPermissionDenied, useDevicePermission } from '../lib/devicePermission'
 import { hasUnsentAudio } from '../lib/roomTrackUploader'
 import { errorMessage } from '../lib/utils'
 import { useAuth } from '../stores/auth'
-import { useCall, type CallSession } from '../stores/call'
+import { CALL_REMOVED_TEXT, useCall, type CallSession } from '../stores/call'
 
 /**
  * Vào cuộc họp (phương án B): giao vé cho `CallHost` (cuộc họp sống ở cấp ứng dụng) và đặt lịch sử trình
@@ -498,6 +498,17 @@ function ExistingRoom({ code }: { code: string }) {
 
   if (room.status === 'ended' || after === 'ended' || after === 'left') {
     return <EndedView code={code} kicked={after === 'ended'} />
+  }
+
+  // Vừa bị đưa ra khỏi phòng vì không còn ở trong nhóm, hoặc đã bị trưởng nhóm xóa khỏi nhóm mà chưa được mời
+  // lại (máy chủ báo `blocked`) → KHÔNG hiện màn hình chờ: bấm "Vào phòng" đằng nào cũng bị từ chối, và màn
+  // hình chờ còn hỏi quyền micro vô ích. Được mời lại bằng email rồi thì `blocked` tắt, màn hình chờ hiện lại.
+  if (after === 'removed' || room.blocked) {
+    return (
+      <PageNotice>
+        {after === 'removed' ? CALL_REMOVED_TEXT : 'Bạn đã bị xóa khỏi nhóm này nên không vào được phòng họp.'}
+      </PageNotice>
+    )
   }
 
   const other = active && active.code !== code ? active : null

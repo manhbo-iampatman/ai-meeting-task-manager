@@ -20,10 +20,21 @@ import MeetingStatusBadge from '../components/meeting/MeetingStatusBadge'
 import { SourceLabel } from '../components/meeting/SourceIcon'
 import SummaryView from '../components/meeting/SummaryView'
 import TranscriptView from '../components/meeting/TranscriptView'
-import { Button, ErrorText, FIELD, Spinner } from '../components/ui'
+import { Button, ErrorText, FIELD, PageNotice, Spinner } from '../components/ui'
 import { useWorkspaceSocket } from '../hooks/useWorkspaceSocket'
 import { describeSttModel } from '../lib/sttModel'
-import { copyText, errorMessage, formatBytes, formatClock, formatDate, formatDateTime, isSummaryQueued } from '../lib/utils'
+import {
+  copyText,
+  errorMessage,
+  formatBytes,
+  formatClock,
+  formatDate,
+  formatDateTime,
+  isNotFound,
+  isSummaryQueued,
+  retryUnlessNotFound,
+} from '../lib/utils'
+import { NO_LONGER_MEMBER_TEXT, useLostAccess } from '../stores/access'
 
 const PROCESSING = new Set(['queued', 'transcribing', 'summarizing'])
 
@@ -185,6 +196,7 @@ export default function MeetingPage() {
   const { data: m, isLoading, error } = useQuery({
     queryKey: ['meeting', id],
     queryFn: () => getMeeting(id),
+    retry: retryUnlessNotFound,
     // Dự phòng khi mất WebSocket: đang xử lý (hoặc Online Meeting đang chờ ghi âm gửi về) thì cứ 5 giây hỏi lại 1 lần
     refetchInterval: (q) => {
       const d = q.state.data
@@ -216,6 +228,8 @@ export default function MeetingPage() {
     ? `${audioUrl}${audioUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(audioVersion)}`
     : undefined
   const live = useWorkspaceSocket(m?.workspace_id)
+  // Máy chủ vừa cắt kết nối realtime của nhóm (mình bị xóa khỏi nhóm / tự rời nhóm ở tab khác)
+  const lostAccess = useLostAccess(m ? `workspaces/${m.workspace_id}` : null)
   // Thành viên + bảng của nhóm: để chọn người làm và chọn bảng khi duyệt đầu việc (GĐ5)
   const { data: ws } = useQuery({
     queryKey: ['workspace', m?.workspace_id],
@@ -261,6 +275,7 @@ export default function MeetingPage() {
   })
 
   if (isLoading) return <Spinner />
+  if (lostAccess && isNotFound(error)) return <PageNotice>{NO_LONGER_MEMBER_TEXT}</PageNotice>
   if (!m) return <p className="p-8 text-center text-rose-600">{errorMessage(error, 'Không tìm thấy cuộc họp')}</p>
 
   const tr = m.transcript

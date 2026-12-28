@@ -10,6 +10,7 @@ from datetime import date, timedelta
 import pytest
 
 from app.api.routes import health as health_route
+from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.models import ExtractedTask, ExtractedTaskStatus, Meeting, MeetingStatus
 from tests.conftest import auth
@@ -142,6 +143,13 @@ def test_livekit_check(monkeypatch):
     assert health_route._check_livekit()["status"] == "ok"
     monkeypatch.setattr(lk, "get_livekit", lambda: Down())
     assert health_route._check_livekit()["status"] == "error"
+
+    # A5 (28/12): gợi ý sửa phải đúng với nơi LiveKit đang chạy — Docker trên máy hay LiveKit Cloud
+    monkeypatch.setattr(get_settings(), "LIVEKIT_URL", "http://localhost:7880")
+    assert "docker compose --profile lan up -d" in health_route._check_livekit()["detail"]
+    monkeypatch.setattr(get_settings(), "LIVEKIT_URL", "wss://meetflow-demo.livekit.cloud")
+    detail = health_route._check_livekit()["detail"]
+    assert "LiveKit Cloud" in detail and "docker" not in detail.lower()
 
 
 def test_health_has_worker_and_livekit(client):

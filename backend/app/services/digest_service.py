@@ -4,11 +4,13 @@ Mỗi nhóm một email gửi trưởng nhóm: việc xong hôm nay, việc đan
 - Ngày nào nhóm không có gì để báo (không ai xong việc, không có việc mới, không có việc quá hạn) → không gửi.
 - Trưởng nhóm tắt "Nhận email thông báo" → không gửi.
 - Backend tự kiểm tra mỗi phút (xem `app/main.py`); từ `DAILY_DIGEST_HOUR` trở đi thì gửi, MỖI NGÀY MỘT LẦN
-  (khóa trên Redis → bật backend muộn hơn 18:00 vẫn gửi bù, nhiều tiến trình cũng không gửi trùng).
+  (khóa trên Redis → bật backend muộn hơn 18:00 vẫn gửi bù, nhiều tiến trình cũng không gửi trùng;
+  đọc CSDL lỗi thì nhả khóa để phút sau thử lại).
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from datetime import date, datetime, time, timedelta
 
@@ -98,5 +100,13 @@ def run_if_due(redis_conn, now: datetime | None = None) -> bool:
     key = DIGEST_LOCK.format(now.date().isoformat())
     if not redis_conn.set(key, "1", nx=True, ex=2 * 24 * 3600):
         return False  # hôm nay đã gửi (hoặc tiến trình khác đang gửi)
-    send_daily_digests(now.date())
+    try:
+        send_daily_digests(now.date())
+    except Exception:
+        # Lỗi chỉ có thể tới từ lúc ĐỌC CSDL (gửi từng email không bao giờ ném lỗi — xem `send_email`),
+        # tức là chưa email nào được gửi → nhả khóa để phút sau thử lại. Trước 28/12 khóa vẫn nằm đó
+        # nên CSDL trục trặc đúng 18:00 là nhóm mất tổng kết cả ngày.
+        with contextlib.suppress(Exception):  # Redis cũng đang lỗi thì đành chịu, đừng che mất lỗi gốc
+            redis_conn.delete(key)
+        raise
     return True
