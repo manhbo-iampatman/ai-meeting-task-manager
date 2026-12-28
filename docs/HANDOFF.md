@@ -40,14 +40,14 @@ Lập ngày **23/12/2026**, sau khi đọc lại toàn bộ tài liệu, code, l
 
 | Nhánh | Commit | Ghi chú |
 |---|---|---|
-| `dev` | 2 commit ngày 23/12, nằm trên `173768f` (02/12) | Đã push, khớp với `origin/dev`. Xem `git log -3` |
-| `main` | `52132db` (02/12) | Đã gộp `dev` bằng PR số 1; **chưa có** 2 commit ngày 23/12 |
+| `dev` | Các commit ngày 23/12 và 28/12, nằm trên `173768f` (02/12) | Đã push, khớp với `origin/dev`. Xem `git log -6` |
+| `main` | `ca93ced` (28/12) | Đã gộp `dev` bằng PR số 2 ngày 28/12, tới commit `84ba5b2` (F22–F25, chế độ nhẹ, sửa A3–A8). Commit nào trên `dev` sau `84ba5b2` thì chưa gộp |
 
 **Đã commit và push ngày 23/12** (người dùng đồng ý), tách 2 commit trên `dev`:
 1. **F22–F25** (`21e2122`): code làm từ 02/12, gồm 5 file mới trong bảng dưới.
 2. **Chế độ nhẹ + tài liệu** (commit ngay sau `21e2122`; mục 6): `docker-compose.yml`, `start_web.bat`, `stop_web.bat`, `scripts/setup_lan.py`, câu báo trong `routes/health.py` và `room_service.py`, `tests/test_rooms.py`, phần còn lại của `README.md`, 2 file hướng dẫn trong `docs/`, `PROJECT_STATUS.md` và file handoff này.
 
-**Đã commit + push lên `dev` ngày 28/12 (`main` chưa gộp):** hai đợt sửa ngày 28/12 — A6, A7 (phần F của `RA_SOAT_LOGIC_01_12.md`) và A3, A4, A5, A8 (phần G) — gồm commit `7fcae0a` (28 file code + test, 1 file mới: `frontend/src/stores/access.ts`) và commit tài liệu ngay sau đó (`HANDOFF.md`, `PROJECT_STATUS.md`, `RA_SOAT_LOGIC_01_12.md`). Chỉ commit khi người dùng bảo. Khi tới mốc thì gộp `dev` vào `main` bằng Pull Request (người dùng tự bấm gộp).
+**Đã commit + push lên `dev` ngày 28/12, đã gộp vào `main` cùng ngày (PR số 2):** hai đợt sửa ngày 28/12 — A6, A7 (phần F của `RA_SOAT_LOGIC_01_12.md`) và A3, A4, A5, A8 (phần G) — gồm commit `7fcae0a` (28 file code + test, 1 file mới: `frontend/src/stores/access.ts`) và commit tài liệu ngay sau đó (`HANDOFF.md`, `PROJECT_STATUS.md`, `RA_SOAT_LOGIC_01_12.md`). Chỉ commit khi người dùng bảo. Khi tới mốc thì gộp `dev` vào `main` bằng Pull Request (người dùng tự bấm gộp).
 
 | File mới | Việc |
 |---|---|
@@ -80,7 +80,7 @@ Ký hiệu người làm: 🤖 trợ lý làm được · 👤 người dùng ph
 
 | # | Việc | Ai | Ghi chú |
 |---|---|---|---|
-| A1 | ~~Commit + push F22–F25 và chế độ nhẹ~~ | ✅ | Xong 23/12, 2 commit trên `dev` (mục 3). Chưa gộp vào `main` |
+| A1 | ~~Commit + push F22–F25 và chế độ nhẹ~~ | ✅ | Xong 23/12, 2 commit trên `dev` (mục 3). Đã gộp vào `main` ngày 28/12 (PR số 2) |
 | A2 | ~~Chế độ nhẹ cho laptop~~ | ✅ | Xong 23/12, xem mục 6. Còn lag thì cân nhắc bỏ hẳn Docker (cần hỏi) |
 | A3 | ~~Sửa lỗi: email tổng kết có thể mất cả ngày~~ | ✅ | Sửa 28/12: đọc CSDL lỗi thì nhả khóa Redis, phút sau thử lại (`digest_service.run_if_due`). 2 test mới. Chưa thử với Gmail thật. Chi tiết: `RA_SOAT_LOGIC_01_12.md` phần G |
 | A4 | ~~Sửa lỗi: tiêu đề có dấu xuống dòng làm hỏng lượt gửi email~~ | ✅ | Sửa 28/12: gộp khoảng trắng trong tiêu đề, đưa phần tạo email vào `try` (`email_service.send_email`). 2 test mới với máy chủ email giả. Chưa thử với Gmail thật |

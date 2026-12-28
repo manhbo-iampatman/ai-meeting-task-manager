@@ -13,7 +13,7 @@ Cập nhật lần cuối: 2026-12-28
 - **Đang chờ người làm khóa luận:**
   1. Dùng link Internet (`start_web.bat`) hoặc mạng LAN để thử GĐ6 với nhóm bạn: nói bằng mic thật; một người nghe loa ngoài (tiếng vọng); tắt Wi-Fi/4G giữa buổi rồi bật lại (rớt mạng).
   2. (Tùy chọn) Điền `SMTP_USER` / `SMTP_PASSWORD` (mật khẩu ứng dụng Gmail) trong `backend/.env` nếu muốn email F23–F25 gửi thật; để trống thì chỉ ghi log.
-  3. B6 và bước chấp nhận lời mời: **đã chạy thử tự động bằng mic giả 24/12, đạt** (`docs/RA_SOAT_LOGIC_01_12.md` phần E); người thật thử tay thì chưa, tùy chọn. Hai phát hiện thêm trong lúc thử (bấm F5 giữa buổi họp vẫn bị rời phòng; câu chữ màn hình chờ của người bị xóa) **đã sửa 28/12** và đã chạy thử lại trên giao diện thật — `docs/RA_SOAT_LOGIC_01_12.md` phần F. Cùng ngày sửa nốt A3, A4, A5 và lỗi "người bị xóa vẫn thấy nội dung cũ" ở trang nhóm / bảng / cuộc họp (phần G). Hai đợt sửa ngày 28/12 **đã commit + push lên `dev`** (`7fcae0a` và commit tài liệu ngay sau đó); `main` chưa gộp.
+  3. B6 và bước chấp nhận lời mời: **đã chạy thử tự động bằng mic giả 24/12, đạt** (`docs/RA_SOAT_LOGIC_01_12.md` phần E); người thật thử tay thì chưa, tùy chọn. Hai phát hiện thêm trong lúc thử (bấm F5 giữa buổi họp vẫn bị rời phòng; câu chữ màn hình chờ của người bị xóa) **đã sửa 28/12** và đã chạy thử lại trên giao diện thật — `docs/RA_SOAT_LOGIC_01_12.md` phần F. Cùng ngày sửa nốt A3, A4, A5 và lỗi "người bị xóa vẫn thấy nội dung cũ" ở trang nhóm / bảng / cuộc họp (phần G). Hai đợt sửa ngày 28/12 **đã commit + push lên `dev`** (`7fcae0a` và commit tài liệu ngay sau đó) và đã gộp vào `main` cùng ngày (PR số 2).
   *(Đề cương khóa luận đã hoàn thiện và nộp xong — không còn chờ nộp).*
 
 ## Tiến độ theo kế hoạch khóa luận (`KE_HOACH_PHUONG_AN_B.md` mục 8)
@@ -105,7 +105,7 @@ Mức xác minh: **Đã viết** < **Đã build** < **Đã chạy thử** < **Đ
 
 ## Rủi ro / vấn đề đang mở
 
-- **Đã commit + push lên `dev` (23/12), `main` chưa gộp:** đợt F22–F25 (`21e2122`) và chế độ nhẹ + `docs/HANDOFF.md` (commit ngay sau đó). Khi tới mốc thì gộp vào `main` bằng Pull Request. Migration `a7d4e8b2c915` đã chạy trên CSDL dev.
+- **Đã commit + push lên `dev` (23/12), đã gộp vào `main` ngày 28/12 (PR số 2):** đợt F22–F25 (`21e2122`) và chế độ nhẹ + `docs/HANDOFF.md` (commit ngay sau đó). Migration `a7d4e8b2c915` đã chạy trên CSDL dev.
 - **2 lỗi nhỏ trong phần email (tìm thấy 23/12) — đã sửa 28/12:** email tổng kết 18:00 mất cả ngày nếu CSDL lỗi đúng lúc gửi; tiêu đề có dấu xuống dòng làm hỏng cả lượt gửi. Có test tự động; chưa thử với Gmail thật vì chưa cấu hình SMTP → `docs/RA_SOAT_LOGIC_01_12.md` phần G.
 - **Còn tồn tại sau đợt sửa 28/12 (nhỏ, chưa sửa):** người bị xóa lúc đang ở trang chủ vẫn thấy thẻ nhóm tới khi trang tải lại; trưởng nhóm xóa cả nhóm thì thành viên đang xem không được báo; email tổng kết chưa tách lỗi theo từng nhóm → cuối phần G của file rà soát.
 - **Máy lag khi chạy MeetFlow:** đã làm "chế độ nhẹ" 23/12 (Docker tối đa 3 GB, bỏ `--reload`, `stop_web.bat` hỏi tắt luôn Docker). Đo thật: tắt hết thì RAM trống về 5,8 GB, đang chạy còn 3,4 GB; phần nặng nhất là bản thân Docker Desktop (2,5 GB) → HANDOFF mục 6.
