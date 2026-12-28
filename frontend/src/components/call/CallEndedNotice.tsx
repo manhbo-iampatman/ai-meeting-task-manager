@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Video, X } from 'lucide-react'
 import { hasUnsentAudio } from '../../lib/roomTrackUploader'
-import { useCall, type CallEnd } from '../../stores/call'
+import { CALL_REMOVED_TEXT, useCall, type CallEnd } from '../../stores/call'
 import { Button } from '../ui'
 
 const TEXT: Record<CallEnd['reason'], string> = {
   left: 'Bạn đã rời phòng họp',
   ended: 'Buổi họp đã kết thúc',
   lost: 'Mất kết nối với phòng họp',
+  removed: CALL_REMOVED_TEXT,
 }
 
 /**
@@ -44,9 +45,10 @@ export default function CallEndedNotice({ ended }: { ended: CallEnd }) {
         <p className="truncate text-xs text-slate-500">{ended.title}</p>
         {unsent && <p className="mt-1.5 text-xs text-amber-700">Đang gửi nốt ghi âm của bạn… đừng đóng tab này.</p>}
         {ended.message && <p className="mt-1.5 text-xs text-rose-600">{ended.message}</p>}
-        {ended.reason !== 'left' && (
+        {(ended.reason === 'lost' || ended.reason === 'ended') && (
           <div className="mt-2.5">
-            {/* Sang trang phòng: "lost" → màn hình chờ để vào lại; "ended" → kết quả buổi họp, link bản ghi */}
+            {/* Sang trang phòng: "lost" → màn hình chờ để vào lại; "ended" → kết quả buổi họp, link bản ghi.
+                "removed" không có nút: người đó không còn được vào phòng */}
             <Button size="sm" onClick={() => navigate(`/room/${ended.code}`)}>
               {ended.reason === 'lost' ? 'Vào lại phòng' : 'Xem kết quả buổi họp'}
             </Button>

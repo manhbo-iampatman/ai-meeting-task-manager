@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { Bell, Check, Clock, Hand, TriangleAlert, Undo2, UserCheck, UserPlus, X, type LucideIcon } from 'lucide-react'
+import { Bell, Check, CircleCheck, Clock, Hand, TriangleAlert, Undo2, UserCheck, UserPlus, X, type LucideIcon } from 'lucide-react'
 import { acceptInvite, declineInvite, listNotifications, markAllRead, markNotificationRead, undoClaim } from '../api/endpoints'
 import type { Notification } from '../api/types'
 import { errorMessage, formatDate, timeAgo } from '../lib/utils'
@@ -18,6 +18,7 @@ function text(n: Notification): string {
   if (n.type === 'workspace_invite') return `${p.inviter_name ?? 'Trưởng nhóm'} mời bạn tham gia nhóm “${p.workspace_name}”`
   if (n.type === 'invite_accepted') return `${p.actor_name ?? 'Thành viên'} đã chấp nhận lời mời vào nhóm “${p.workspace_name}”`
   if (n.type === 'task_assigned') return `${p.actor_name ?? 'Ai đó'} giao cho bạn: “${p.task_title}”`
+  if (n.type === 'task_completed') return `${p.actor_name ?? 'Ai đó'} đã hoàn thành: “${p.task_title}”`
   if (n.type === 'task_overdue') return `Quá hạn (${formatDate(p.due_date ?? null)}): “${p.task_title}”`
   if (n.type === 'name_claimed') return `Bạn đã nhận tên “${p.name}”: ${count(p)} giờ là của bạn`
   if (n.type === 'name_claimed_member') return `${p.claimer_name} đã nhận tên “${p.name}” (${count(p)})`
@@ -30,6 +31,7 @@ const ICON: Record<Notification['type'], { icon: LucideIcon; tone: string }> = {
   workspace_invite: { icon: UserPlus, tone: 'bg-brand-100 text-brand-700' },
   invite_accepted: { icon: UserCheck, tone: 'bg-emerald-100 text-emerald-700' },
   task_assigned: { icon: UserPlus, tone: 'bg-brand-100 text-brand-700' },
+  task_completed: { icon: CircleCheck, tone: 'bg-emerald-100 text-emerald-700' },
   task_due_soon: { icon: Clock, tone: 'bg-amber-100 text-amber-700' },
   task_overdue: { icon: TriangleAlert, tone: 'bg-rose-100 text-rose-700' },
   name_claimed: { icon: Hand, tone: 'bg-emerald-100 text-emerald-700' },
@@ -90,6 +92,9 @@ export default function NotificationBell() {
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['notifications'] })
       qc.invalidateQueries({ queryKey: ['workspaces'] })
+      // Đang đứng sẵn ở trang nhóm đó (vd. vừa bị xóa rồi được mời lại): `navigate` bên dưới không đổi trang,
+      // nên phải tự hỏi lại máy chủ để trang hiện lại nội dung nhóm
+      qc.invalidateQueries({ queryKey: ['workspace', res.workspace_id] })
       setOpen(false)
       navigate(`/workspaces/${res.workspace_id}`)
     },

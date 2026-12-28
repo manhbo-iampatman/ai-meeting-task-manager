@@ -66,7 +66,12 @@ def _check_livekit() -> dict:
         n = lk.get_livekit().room_count()
         return {"status": "ok", "detail": f"{lk.http_base_url()} · {n} phòng đang mở"}
     except Exception as e:  # noqa: BLE001
-        return {"status": "error", "detail": f"{type(e).__name__} — đã chạy 'docker compose up -d' chưa?"}
+        hint = (
+            "LiveKit Cloud không trả lời: kiểm tra mạng Internet và LIVEKIT_API_KEY / LIVEKIT_API_SECRET trong backend/.env"
+            if lk.is_remote()
+            else "đã chạy 'docker compose --profile lan up -d' chưa?"
+        )
+        return {"status": "error", "detail": f"{type(e).__name__} — {hint}"}
 
 
 def _check_gpu() -> dict:

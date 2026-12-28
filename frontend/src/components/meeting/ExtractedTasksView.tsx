@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { ArrowRight, CircleCheck, Play, RotateCw, TriangleAlert, Upload } from 'lucide-react'
+import { ArrowRight, Check, CircleCheck, Copy, Play, RotateCw, TriangleAlert, Upload } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { getMeeting, pushToBoard, updateDraft } from '../../api/endpoints'
 import type { BoardBrief, DraftInput, ExtractedTask, MeetingDetail, Priority, User } from '../../api/types'
-import { errorMessage, formatClock, formatDate, PRIORITY } from '../../lib/utils'
+import { buildShareMessage } from '../../lib/shareMessage'
+import { copyText, errorMessage, formatClock, formatDate, PRIORITY } from '../../lib/utils'
 import AssigneePicker from '../AssigneePicker'
 import Avatar from '../Avatar'
 import { Button, ErrorText } from '../ui'
@@ -327,12 +328,15 @@ export default function ExtractedTasksView({
   meeting,
   members,
   boards,
+  inviteCode,
   audioRef,
   onChange,
 }: {
   meeting: MeetingDetail
   members: User[]
   boards: BoardBrief[]
+  /** Mã mời của nhóm — link trong tin nhắn dán Zalo (F22) */
+  inviteCode?: string
   audioRef: RefObject<HTMLAudioElement | null>
   onChange: (d: MeetingDetail) => void
 }) {
@@ -748,9 +752,45 @@ export default function ExtractedTasksView({
               </li>
             ))}
           </ul>
+          {canReview && <ShareMessageBox meeting={meeting} pushed={pushed} inviteCode={inviteCode} />}
         </details>
       )}
     </div>
     </SpeakersKnown.Provider>
+  )
+}
+
+/** F22 — Tin nhắn soạn sẵn (ai – việc – hạn + link) để trưởng nhóm dán vào Zalo / Messenger. */
+function ShareMessageBox({
+  meeting,
+  pushed,
+  inviteCode,
+}: {
+  meeting: MeetingDetail
+  pushed: ExtractedTask[]
+  inviteCode?: string
+}) {
+  const [copied, setCopied] = useState(false)
+  // Link mời của nhóm: thành viên bấm vào là mở nhóm; người chưa có tài khoản đăng ký xong là vào nhóm luôn
+  const link = inviteCode ? `${window.location.origin}/join/${inviteCode}` : `${window.location.origin}/meetings/${meeting.id}`
+  const message = buildShareMessage(meeting, pushed, link)
+  useEffect(() => {
+    if (!copied) return
+    const t = window.setTimeout(() => setCopied(false), 2500)
+    return () => window.clearTimeout(t)
+  }, [copied])
+  return (
+    <div className="border-t border-slate-100 px-4 py-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium text-slate-700">Tin nhắn để dán vào Zalo / Messenger</p>
+        <Button size="sm" variant="secondary" onClick={async () => setCopied(await copyText(message))}>
+          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          {copied ? 'Đã sao chép' : 'Sao chép'}
+        </Button>
+      </div>
+      <pre className="max-h-64 overflow-auto rounded-xl bg-slate-50 px-3 py-2 font-sans text-xs whitespace-pre-wrap text-slate-700">
+        {message}
+      </pre>
+    </div>
   )
 }

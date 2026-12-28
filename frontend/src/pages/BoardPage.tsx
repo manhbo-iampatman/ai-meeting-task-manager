@@ -6,9 +6,10 @@ import { createColumn, deleteBoard, getBoard, renameBoard } from '../api/endpoin
 import type { Priority, Task } from '../api/types'
 import KanbanBoard from '../components/board/KanbanBoard'
 import TaskModal from '../components/board/TaskModal'
-import { ErrorText, FIELD, Spinner } from '../components/ui'
+import { ErrorText, FIELD, PageNotice, Spinner } from '../components/ui'
 import { useBoardSocket } from '../hooks/useBoardSocket'
-import { dueState, errorMessage, PRIORITY } from '../lib/utils'
+import { dueState, errorMessage, isNotFound, PRIORITY, retryUnlessNotFound } from '../lib/utils'
+import { NO_LONGER_MEMBER_TEXT, useLostAccess } from '../stores/access'
 import { useAuth } from '../stores/auth'
 
 type Filters = { q: string; assignee: string; priority: '' | Priority; due: '' | 'overdue' | 'soon' | 'none' }
@@ -24,8 +25,14 @@ export default function BoardPage() {
   const [params, setParams] = useSearchParams()
   const openTaskId = params.get('task') ? Number(params.get('task')) : null
 
-  const { data: board, isLoading, error } = useQuery({ queryKey: ['board', id], queryFn: () => getBoard(id) })
+  const { data: board, isLoading, error } = useQuery({
+    queryKey: ['board', id],
+    queryFn: () => getBoard(id),
+    retry: retryUnlessNotFound,
+  })
   const connected = useBoardSocket(id)
+  // Máy chủ vừa cắt kết nối realtime của bảng này (mình bị xóa khỏi nhóm / tự rời nhóm ở tab khác)
+  const lostAccess = useLostAccess(`boards/${id}`)
   const [filters, setFilters] = useState<Filters>(EMPTY)
 
   const openTask = useCallback((taskId: number) => setParams({ task: String(taskId) }), [setParams])
@@ -81,6 +88,7 @@ export default function BoardPage() {
   }, [filters, me.id, doneColumnIds])
 
   if (isLoading) return <Spinner />
+  if (lostAccess && isNotFound(error)) return <PageNotice>{NO_LONGER_MEMBER_TEXT}</PageNotice>
   if (error || !board) return <p className="p-8 text-center text-rose-600">{errorMessage(error, 'Không tìm thấy bảng')}</p>
 
   return (

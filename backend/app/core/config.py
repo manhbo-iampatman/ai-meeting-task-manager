@@ -78,9 +78,31 @@ class Settings(BaseSettings):
     ROOM_HOST_ABSENT_SEC: int = 60  # chủ phòng vắng quá 1 phút (phòng còn người) → nhượng quyền chủ phòng
     ROOM_UPLOAD_WAIT_SEC: int = 120  # phòng kết thúc → chờ ghi âm của mọi người tối đa 2 phút
 
+    # --- Email thông báo F23–F25 (Gmail SMTP) ---
+    # Để trống SMTP_USER / SMTP_PASSWORD = không gửi email thật, chỉ ghi log (mặc định khi chạy thử / test).
+    # Gmail: bật xác minh 2 bước rồi tạo "Mật khẩu ứng dụng" (16 ký tự) — KHÔNG dùng mật khẩu Gmail thường.
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    EMAIL_FROM_NAME: str = "MeetFlow"
+    # Địa chỉ trang web đưa vào link trong email (vd. https://ten-mien.ngrok-free.dev).
+    # Để trống → tự lấy địa chỉ công khai trong CORS_ORIGINS.
+    APP_URL: str = ""
+    DAILY_DIGEST_HOUR: int = 18  # F25: gửi email tổng kết cho trưởng nhóm từ giờ này trở đi, mỗi ngày 1 lần
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def app_url(self) -> str:
+        """Địa chỉ trang web cho link trong email: APP_URL, hoặc địa chỉ không phải localhost trong CORS_ORIGINS."""
+        if self.APP_URL:
+            return self.APP_URL
+        origins = self.cors_origins_list
+        public = [o for o in origins if "localhost" not in o and "127.0.0.1" not in o]
+        return (public or origins or ["http://localhost:5173"])[-1]
 
 
 @lru_cache

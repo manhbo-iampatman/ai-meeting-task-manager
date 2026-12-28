@@ -25,6 +25,7 @@ class RoomOut(ORMModel):
     # --- theo người đang xem ---
     workspace_name: str = ""
     is_member: bool = False
+    blocked: bool = False  # đã bị trưởng nhóm xóa khỏi nhóm, chưa được mời lại → "Vào phòng" sẽ bị từ chối (403)
     is_host: bool = False
     can_control: bool = False  # được bắt đầu / dừng ghi, kết thúc phòng (chủ phòng + trưởng nhóm)
 

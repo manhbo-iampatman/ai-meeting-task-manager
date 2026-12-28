@@ -43,6 +43,8 @@ export default function CallHost() {
   // Họp xong, rời khỏi trang phòng → quên "đã kết thúc" để lần sau mở link là màn hình chờ như mới.
   // Rời phòng từ ô thu nhỏ (ở trang khác) rồi mở lại `/room/<mã>` khi không còn ghi âm chờ gửi → xóa trạng thái `left`
   // cũ để vào thẳng màn hình chờ thay vì bị kẹt ở màn hình "Bạn đã rời phòng".
+  // Tương tự với `removed`: bị đưa ra lúc đang thu nhỏ, sau đó được mời lại rồi mở lại phòng → không kẹt ở câu
+  // "Bạn đã bị đưa ra khỏi phòng họp" (còn bị chặn hay không thì máy chủ trả lời, xem `RoomPage`).
   const prevPath = useRef(pathname)
   useEffect(() => {
     const was = prevPath.current
@@ -50,7 +52,8 @@ export default function CallHost() {
     const e = useCall.getState().ended
     if (!e || pathname === was) return
     const roomPath = `/room/${e.code}`
-    if (was === roomPath || (pathname === roomPath && e.reason === 'left' && !hasUnsentAudio())) {
+    const stale = e.reason === 'removed' || (e.reason === 'left' && !hasUnsentAudio())
+    if (was === roomPath || (pathname === roomPath && stale)) {
       useCall.getState().clearEnded()
     }
   }, [pathname])

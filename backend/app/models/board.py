@@ -54,6 +54,8 @@ class Task(TimestampMixin, Base):
     # Thứ tự trong cột, dùng số thực để chèn vào giữa 2 thẻ mà không phải đánh số lại cả cột
     position: Mapped[float] = mapped_column(Float, default=0)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Lúc thẻ vào cột "hoàn thành" (None = chưa xong). Dùng cho F24 và đếm "xong hôm nay" ở F25.
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     assignee: Mapped[User | None] = relationship(foreign_keys=[assignee_id], lazy="joined")

@@ -3,6 +3,7 @@
 // nên tự đổi theo chế độ sáng / tối, không cần viết `dark:` ở đây.
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react'
 import { CircleAlert, LoaderCircle } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost'
 type Size = 'sm' | 'md'
@@ -77,6 +78,20 @@ export function Spinner({ text = 'Đang tải…' }: { text?: string }) {
     <div role="status" className="flex animate-fade items-center justify-center gap-2.5 px-4 py-12 text-sm text-slate-500">
       <LoaderCircle className="size-5 animate-spin text-brand-500" aria-hidden="true" />
       {text}
+    </div>
+  )
+}
+
+/** Câu báo chiếm cả trang kèm link về trang chủ — khi người dùng không (còn) được xem trang đang mở. */
+export function PageNotice({ children }: { children: ReactNode }) {
+  return (
+    <div className="mx-auto max-w-md px-4 py-16 text-center">
+      <p role="alert" className="text-rose-600">
+        {children}
+      </p>
+      <Link to="/" className="mt-4 inline-block text-sm text-brand-600 hover:underline">
+        Về trang chủ
+      </Link>
     </div>
   )
 }

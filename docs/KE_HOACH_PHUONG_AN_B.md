@@ -351,6 +351,8 @@ Sau khi trao đổi về luồng sử dụng thực tế, chốt thêm các đi�
 
 Gửi email qua Gmail SMTP (miễn phí). Không gửi email cho mọi thay đổi nhỏ để tránh spam.
 
+**Cập nhật 02/12/2026 (đã làm):** F22 — khung "Tin nhắn để dán vào Zalo / Messenger" ở mục "Đã lên bảng" của trang cuộc họp (gom việc theo người, kèm hạn và link nhóm, nút Sao chép). F23 — mỗi người được giao nhận 1 email liệt kê việc của mình khi đẩy từ cuộc họp. F24 — người tạo thẻ nhận chuông + email khi thẻ vào cột hoàn thành (cột `tasks.completed_at`). F25 — email tổng kết gửi trưởng nhóm từ **18:00** mỗi ngày (backend tự kiểm tra mỗi phút, khóa Redis để mỗi ngày 1 lần), ngày không có gì thì không gửi. Mỗi người có công tắc **"Nhận email thông báo"** trong hồ sơ (cột `users.email_notifications`, mặc định bật). Chưa cấu hình `SMTP_USER` / `SMTP_PASSWORD` → chỉ ghi log. **F19 bỏ khỏi phạm vi; E2–E5 không làm** (ghi vào Hướng phát triển của báo cáo).
+
 **Mở rộng (nếu còn thời gian)**: E5 — *Voice note giao việc nhanh*: bấm micro nói 1 câu → thẻ lên bảng. Dùng lại nguyên pipeline Whisper + LLM.
 
 **Câu trả lời khi hội đồng hỏi "sao không dán vào ChatGPT?"**: công cụ tóm tắt chỉ dừng ở biên bản; hệ thống biến biên bản thành công việc **có người chịu trách nhiệm, có hạn, được nhắc và theo dõi tiến độ** — đúng vấn đề "họp xong thì quên việc".

@@ -1,5 +1,7 @@
 """F05–F07: thẻ công việc, kéo-thả, bình luận, "việc của tôi". F20: giao theo tên. F18: nguồn gốc thẻ."""
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
 from sqlalchemy import func, select
 
@@ -26,7 +28,8 @@ from app.schemas.board import (
     TaskUpdate,
 )
 from app.services.board_service import position_at_index
-from app.services.notification_service import notify_assigned
+from app.services.email_service import send_all
+from app.services.notification_service import notify_assigned, track_completion
 
 router = APIRouter(tags=["tasks"])
 
@@ -82,7 +85,7 @@ def _task_detail(db: DB, task: Task) -> TaskDetail:
 @router.post("/boards/{board_id}/tasks", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 def create_task(board_id: int, data: TaskCreate, user: CurrentUser, db: DB, background: BackgroundTasks):
     board = get_board_for_member(db, board_id, user)
-    _column_of_board(db, data.column_id, board.id)
+    col = _column_of_board(db, data.column_id, board.id)
     ensure_member_user(db, board.workspace_id, data.assignee_id)
 
     # Thẻ mới được đặt ở cuối cột
@@ -98,6 +101,7 @@ def create_task(board_id: int, data: TaskCreate, user: CurrentUser, db: DB, back
         priority=data.priority,
         position=position_at_index(db, data.column_id, n),
         created_by=user.id,
+        completed_at=datetime.now(timezone.utc) if col.is_done else None,
     )
     db.add(task)
     db.flush()
@@ -162,12 +166,16 @@ def move_task(task_id: int, data: TaskMove, user: CurrentUser, db: DB, backgroun
     """Kéo-thả. Server tự tính vị trí mới → client chỉ cần gửi cột đích và thứ tự."""
     task, board = get_task_for_member(db, task_id, user)
     require_task_editor(db, task, board, user)
-    _column_of_board(db, data.column_id, board.id)
+    target = _column_of_board(db, data.column_id, board.id)
+    was_done = bool(db.scalar(select(BoardColumn.is_done).where(BoardColumn.id == task.column_id)))
     task.position = position_at_index(db, data.column_id, data.index, exclude_task_id=task.id)
     task.column_id = data.column_id
+    emails = track_completion(db, task, board, user, was_done=was_done, now_done=target.is_done)  # F24
     db.commit()
     db.refresh(task)
     board_changed(background, board.id, user.id)
+    if emails:
+        background.add_task(send_all, emails)
     return task
 
 

@@ -58,9 +58,16 @@ class TokenOut(BaseModel):
     user: UserBrief
 
 
+class MeOut(UserBrief):
+    """Thông tin của CHÍNH MÌNH (có thêm cài đặt riêng, không lộ ra danh sách thành viên)."""
+
+    email_notifications: bool = True
+
+
 class UpdateMeIn(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=100)
     avatar_url: str | None = Field(default=None, max_length=500)
+    email_notifications: bool | None = None
 
     @field_validator("full_name")
     @classmethod

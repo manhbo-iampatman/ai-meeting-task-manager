@@ -17,8 +17,9 @@ import type { Member, WorkspaceDetail } from '../api/types'
 import Avatar from '../components/Avatar'
 import MeetingsSection from '../components/meeting/MeetingsSection'
 import PendingNamesSection from '../components/PendingNamesSection'
-import { Button, ErrorText, Input, Spinner } from '../components/ui'
-import { copyText, errorMessage } from '../lib/utils'
+import { Button, ErrorText, Input, PageNotice, Spinner } from '../components/ui'
+import { copyText, errorMessage, isNotFound, retryUnlessNotFound } from '../lib/utils'
+import { NO_LONGER_MEMBER_TEXT, useLostAccess } from '../stores/access'
 import { useAuth } from '../stores/auth'
 
 function NicknameEditor({ ws, member, canEdit }: { ws: WorkspaceDetail; member: Member; canEdit: boolean }) {
@@ -96,7 +97,13 @@ export default function WorkspacePage() {
   const me = useAuth((s) => s.user)!
   const qc = useQueryClient()
   const navigate = useNavigate()
-  const { data: ws, isLoading, error } = useQuery({ queryKey: ['workspace', id], queryFn: () => getWorkspace(id) })
+  const { data: ws, isLoading, error } = useQuery({
+    queryKey: ['workspace', id],
+    queryFn: () => getWorkspace(id),
+    retry: retryUnlessNotFound,
+  })
+  // Máy chủ vừa cắt kết nối realtime của nhóm này (mình bị xóa khỏi nhóm / tự rời nhóm ở tab khác)
+  const lostAccess = useLostAccess(`workspaces/${id}`)
 
   const [boardName, setBoardName] = useState('')
   const [email, setEmail] = useState('')
@@ -153,6 +160,7 @@ export default function WorkspacePage() {
   })
 
   if (isLoading) return <Spinner />
+  if (lostAccess && isNotFound(error)) return <PageNotice>{NO_LONGER_MEMBER_TEXT}</PageNotice>
   if (error || !ws) return <p className="p-8 text-center text-rose-600">{errorMessage(error, 'Không tìm thấy nhóm')}</p>
 
   const isOwner = ws.my_role === 'owner'

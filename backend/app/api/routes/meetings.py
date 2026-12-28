@@ -40,7 +40,7 @@ from app.schemas.meeting import (
     TranscriptUpdate,
 )
 from app.services import meeting_service as svc
-from app.services import review_service
+from app.services import email_service, notification_service, review_service
 from app.services.transcript_polish import polish_transcript_segments
 
 router = APIRouter(tags=["meetings"])
@@ -508,6 +508,10 @@ def push_to_board(meeting_id: int, data: PushIn, user: CurrentUser, db: DB, back
     db.commit()
     db.refresh(m)
     board_changed(background, board.id, user.id)
+    # F23: mỗi người được giao nhận 1 email liệt kê việc của mình (gửi ở hậu trường, sau khi đã lưu)
+    emails = notification_service.meeting_assignment_emails(db, m, board, created, user)
+    if emails:
+        background.add_task(email_service.send_all, emails)
     svc.notify_meeting(m)
     if any(t.assignee_name for t in created):  # có tên mới chờ người nhận (F21)
         publish_event(workspace_room(m.workspace_id), {"type": "names_updated"})

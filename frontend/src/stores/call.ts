@@ -14,8 +14,10 @@ export type CallSession = {
   noiseSuppression?: boolean
 }
 
-/** left: mình bấm rời · ended: buổi họp bị kết thúc · lost: mất kết nối */
-export type CallEndReason = 'left' | 'ended' | 'lost'
+/** left: mình bấm rời · ended: buổi họp bị kết thúc · lost: mất kết nối · removed: bị đưa ra vì không còn ở trong nhóm */
+export type CallEndReason = 'left' | 'ended' | 'lost' | 'removed'
+/** Câu báo cho lý do `removed` — dùng chung ở trang phòng họp và thẻ báo ở góc */
+export const CALL_REMOVED_TEXT = 'Bạn đã bị đưa ra khỏi phòng họp vì không còn ở trong nhóm này.'
 export type CallEnd = { code: string; title: string; reason: CallEndReason; message?: string }
 
 /** Vị trí ô họp thu nhỏ: khoảng cách (px) tới mép phải và mép dưới màn hình. */

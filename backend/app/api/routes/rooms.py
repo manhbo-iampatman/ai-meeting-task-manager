@@ -14,7 +14,7 @@ from app.core.database import SessionLocal
 from app.core.realtime import publish_event, workspace_room
 from app.models import Meeting, MeetingRoom, User, Workspace
 from app.schemas.room import RoomCreate, RoomEndOut, RoomJoinOut, RoomOut, TrackCreate, TrackOut
-from app.services import meeting_service
+from app.services import block_service, meeting_service
 from app.services import room_service as svc
 
 router = APIRouter(tags=["rooms"])
@@ -26,6 +26,12 @@ def _out(db: DB, room: MeetingRoom, user: User) -> RoomOut:
     out.workspace_name = ws.name if ws else ""
     out.owner_id = ws.owner_id if ws else None
     out.is_member = svc.is_member(db, room.workspace_id, user.id)
+    # Cùng điều kiện với lúc bấm "Vào phòng" (`room_service.join_room`) → giao diện báo trước, khỏi hiện màn hình chờ
+    out.blocked = (
+        not out.is_member
+        and ws is not None
+        and block_service.is_refused(db, ws, user.id, extra_blocked=user.id in (room.kicked_user_ids or []))
+    )
     out.is_host = out.is_member and room.host_id == user.id
     out.can_control = svc.can_control(db, room, user)
     return out

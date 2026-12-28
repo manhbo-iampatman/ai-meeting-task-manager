@@ -67,6 +67,12 @@ def browser_livekit_url(raw: str | None = None) -> str | None:
     return u
 
 
+def is_remote() -> bool:
+    """LiveKit chạy ở nơi khác (LiveKit Cloud, khi mở web qua Internet) chứ không phải Docker trên máy này.
+    Dùng để chọn câu báo lỗi: bảo người dùng "mở Docker Desktop" lúc đang dùng LiveKit Cloud là sai."""
+    return browser_livekit_url() is not None
+
+
 def _sign(claims: dict[str, Any], ttl: timedelta) -> str:
     s = get_settings()
     now = datetime.now(UTC)

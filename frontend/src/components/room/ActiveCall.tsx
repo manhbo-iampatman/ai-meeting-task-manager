@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { LiveKitRoom } from '@livekit/components-react'
+import { LiveKitRoom, useRoomContext } from '@livekit/components-react'
 import '@livekit/components-styles'
 import { ConnectionError, DisconnectReason, MediaDeviceFailure } from 'livekit-client'
 import { hasUnsentAudio, isRecordingActive } from '../../lib/roomTrackUploader'
@@ -56,6 +56,24 @@ function useWakeLock() {
 }
 
 /**
+ * Rời trang THẬT (đóng tab, hoặc tải lại và đã đồng ý rời) → rời phòng LiveKit ngay để người khác không thấy
+ * mình "treo" trong phòng thêm vài chục giây.
+ *
+ * Thay cho `disconnectOnPageLeave` có sẵn của LiveKit (đã tắt ở `lkOptions`): cái đó rời phòng ngay ở
+ * `beforeunload`, tức là TRƯỚC khi người dùng trả lời hộp "Rời trang?" → bấm F5 rồi chọn ở lại vẫn bị rời
+ * phòng. `pagehide` chỉ phát khi trang thật sự bị đóng.
+ */
+function LeaveOnPageHide() {
+  const lkRoom = useRoomContext()
+  useEffect(() => {
+    const onPageHide = () => void lkRoom.disconnect()
+    window.addEventListener('pagehide', onPageHide)
+    return () => window.removeEventListener('pagehide', onPageHide)
+  }, [lkRoom])
+  return null
+}
+
+/**
  * Kết nối LiveKit của cuộc họp đang diễn ra — gắn với CẢ ỨNG DỤNG (qua `CallHost`), không gắn với trang
  * phòng họp, nên chuyển trang không làm rớt cuộc họp.
  *
@@ -81,6 +99,8 @@ export default function ActiveCall({ session, mode }: { session: CallSession; mo
           navigate(`/workspaces/${room.workspace_id}`)
         } else finish({ code, title: room.title, reason: 'left' })
       } else if (reason === DisconnectReason.ROOM_DELETED) finish({ code, title: room.title, reason: 'ended' })
+      // Máy chủ chỉ đuổi một người khỏi phòng khi người đó không còn ở trong nhóm (bị xóa / tự rời nhóm)
+      else if (reason === DisconnectReason.PARTICIPANT_REMOVED) finish({ code, title: room.title, reason: 'removed' })
       else finish({ code, title: room.title, reason: 'lost' })
     },
     [qc, code, room.workspace_id, room.title, navigate],
@@ -113,6 +133,7 @@ export default function ActiveCall({ session, mode }: { session: CallSession; mo
     () => ({
       adaptiveStream: true, // chỉ nhận hình ở độ phân giải vừa với ô đang hiện → nhẹ máy (thu nhỏ thì nhận hình nhỏ)
       dynacast: true, // không ai xem thì ngừng gửi hình
+      disconnectOnPageLeave: false, // tự lo ở `LeaveOnPageHide` (xem giải thích ở đó)
       audioCaptureDefaults: {
         echoCancellation: true,
         noiseSuppression: initialNoiseSuppression,
@@ -149,6 +170,7 @@ export default function ActiveCall({ session, mode }: { session: CallSession; mo
       onError={onError}
       onMediaDeviceFailure={onMediaDeviceFailure}
     >
+      <LeaveOnPageHide />
       <LiveRoom initial={room} mode={mode} />
     </LiveKitRoom>,
     document.body,

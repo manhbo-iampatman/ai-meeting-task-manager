@@ -1,6 +1,7 @@
 # Chạy cơ sở dữ liệu và hàng đợi cho môi trường phát triển.
-# Lệnh:  docker compose up -d     (bật)
-#        docker compose down      (tắt, giữ dữ liệu)
+# Lệnh:  docker compose up -d                  (bật PostgreSQL + Redis)
+#        docker compose --profile lan up -d    (bật thêm LiveKit: họp trong mạng LAN / thử phòng họp trên máy mình)
+#        docker compose --profile lan stop     (dừng tất cả, giữ dữ liệu)
 #
 # Backend và worker AI chạy TRỰC TIẾP trên Windows (không trong Docker)
 # để dùng được GPU RTX 3050 dễ dàng.
@@ -35,9 +36,11 @@ services:
 
   # Máy chủ phòng họp cho "Online Meeting" (Giai đoạn 6).
   # Chạy `python scripts/setup_lan.py` trước để có file .env (IP của máy + khóa API).
+  # Chỉ bật khi gọi kèm `--profile lan`: chế độ Internet dùng LiveKit Cloud nên không cần chạy ở đây cho nặng máy.
   livekit:
     image: livekit/livekit-server:v1.13.11
     container_name: meetflow-livekit
+    profiles: ["lan"]
     command: --config /etc/livekit.yaml
     environment:
       # "khóa: bí mật" — backend dùng đúng cặp này để ký vé vào phòng
@@ -50,7 +53,7 @@ services:
       - "7882:7882/udp"   # hình / tiếng qua UDP
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro
-    restart: unless-stopped
+    restart: on-failure   # sập thì tự bật lại, nhưng mở Docker Desktop thì KHÔNG tự chạy theo
 
 volumes:
   pgdata:
